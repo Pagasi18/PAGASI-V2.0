@@ -1,0 +1,238 @@
+// 28-nov-2026: «Inventario de oficina». Adam: "necesito que lo revises y lo mejores porque vamos a empezar a poner
+// todo lo que tenemos ahí", "sácame ese módulo de finanzas y ponlo solo" y "créale unas etiquetas para luego poder
+// imprimirlas". Era una pestaña de Finanzas que guardaba la lista COMPLETA desde la memoria de cada navegador (dos
+// personas cargando a la vez se pisaban). Aquí se cuida: que cada cambio se aplique sobre lo que hay en la base, que
+// el aviso de «guardado» salga solo si guardó, los códigos, el serial repetido, las bajas, quién entra y las etiquetas.
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const ROOT = path.join(__dirname, '..');
+let pass = 0, fail = 0;
+const ok = (l, v) => { if (v) { pass++; console.log('OK   ' + l); } else { fail++; console.log('FALLA ' + l); } };
+const src = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const I = require(path.join(ROOT, 'logic/inventario-oficina.js'));
+const AHORA = '2026-11-28T15:00:00.000Z', HOY = '2026-11-28';
+const ap = (estado, cambio, quien) => I.invAplicar(estado, cambio, quien || 'Ana', AHORA, HOY);
+
+// ════════ 1. Un cambio sobre la lista (sin navegador) ════════
+const viejos = [{ id: 'inv_2', nombre: 'Segundo', cantidad: 6, valorUnit: 35, creado: '2026-03-12T10:00:00.000Z' }, { id: 'inv_1', nombre: 'Primero', cantidad: 1, valorUnit: 650, creado: '2026-03-10T10:00:00.000Z', nota: 'cosa' }];
+let r = ap({ items: viejos }, { tipo: 'agregar', datos: { nombre: '  Laptop   de ventas ', categoria: 'Laptop', serial: 'lap-01', cantidad: '1', valorUnit: '480,50', area: 'Ventas' } });
+ok('a lo cargado antes se le pone código en el orden en que se cargó, y lo nuevo sigue la cuenta', r.items.find(x => x.id === 'inv_1').codigo === 'INV-001' && r.items.find(x => x.id === 'inv_2').codigo === 'INV-002' && r.item.codigo === 'INV-003' && r.sec === 3);
+ok('lo que ya estaba no pierde nada', r.items.find(x => x.id === 'inv_1').nota === 'cosa' && r.items.find(x => x.id === 'inv_2').cantidad === 6 && r.items.length === 3);
+ok('el artículo nuevo queda limpio: espacios, serial en mayúsculas, valor con coma, quién y cuándo', r.item.nombre === 'Laptop de ventas' && r.item.serial === 'LAP-01' && r.item.valorUnit === 480.5 && r.item.creadoPor === 'Ana' && r.item.creado === AHORA && r.item.ubicacion === 'Oficina' && r.item.estado === 'Bueno' && r.item.fecha === '');
+ok('la fecha de compra ya no se inventa: si no se pone, queda vacía', r.item.fecha === '' && !/hoyISO\)/.test(src('modules/inventario.js').split('iv_fecha')[1].slice(0, 120)));
+ok('la lista que entra no se toca (se trabaja sobre una copia)', viejos[0].codigo === undefined && viejos.length === 2);
+const base = { items: r.items, sec: r.sec };
+ok('sin nombre no se guarda', /Escribe qué es/.test(ap(base, { tipo: 'agregar', datos: { nombre: '   ' } }).error));
+ok('cantidad 0, negativa o gigante: no', [0, -2, 'x', 10000].every(c => !!ap(base, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: c } }).error));
+ok('un valor que no es número: no', !!ap(base, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 1, valorUnit: 'mucho' } }).error && !!ap(base, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 1, valorUnit: -5 } }).error);
+ok('una fecha de compra en el futuro: no', /futuro/.test(ap(base, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 1, fecha: '2026-12-01' } }).error) && !ap(base, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 1, fecha: HOY } }).error);
+ok('un serial es de un solo equipo', /cantidad 1/.test(ap(base, { tipo: 'agregar', datos: { nombre: 'Laptop', cantidad: 3, serial: 'X-9' } }).error));
+ok('el mismo serial no se carga dos veces, aunque lo escriban distinto', /ya está cargado: INV-003/.test(ap(base, { tipo: 'agregar', datos: { nombre: 'Otra', cantidad: 1, serial: ' LAP 01 ' } }).error));
+ok('una categoría o un estado que no existen no se cuelan', (() => { const x = ap(base, { tipo: 'agregar', datos: { nombre: 'Cosa', cantidad: 1, categoria: '<b>', estado: 'Roto' } }).item; return x.categoria === 'Otro' && x.estado === 'Bueno'; })());
+const idNuevo = r.item.id;
+let e = ap(base, { tipo: 'editar', id: idNuevo, datos: { nombre: 'Laptop de ventas', cantidad: 1, serial: 'LAP-01', responsable: 'Luis', estado: 'Regular' } }, 'Bea');
+ok('editar cambia lo que se tocó y anota quién; el código y quién lo cargó no cambian', e.item.responsable === 'Luis' && e.item.estado === 'Regular' && e.item.editadoPor === 'Bea' && e.item.codigo === 'INV-003' && e.item.creadoPor === 'Ana' && e.sec === 3);
+ok('editar algo que otra persona ya borró avisa, no inventa', /ya no está/.test(ap(base, { tipo: 'editar', id: 'inv_no', datos: { nombre: 'X', cantidad: 1 } }).error));
+let b = ap(base, { tipo: 'baja', id: idNuevo, motivo: 'Se vendió', fecha: '2026-11-27', nota: 'A un empleado' }, 'Bea');
+ok('dar de baja no borra: queda con motivo, fecha y quién', b.items.length === 3 && b.item.baja.motivo === 'Se vendió' && b.item.baja.fecha === '2026-11-27' && b.item.baja.por === 'Bea' && b.item.baja.nota === 'A un empleado');
+ok('...con un motivo raro queda «Otro», y sin fecha o con fecha futura no pasa', ap(base, { tipo: 'baja', id: idNuevo, motivo: 'porque sí', fecha: HOY }).item.baja.motivo === 'Otro' && !!ap(base, { tipo: 'baja', id: idNuevo, motivo: 'Se vendió', fecha: '' }).error && !!ap(base, { tipo: 'baja', id: idNuevo, motivo: 'Se vendió', fecha: '2027-01-01' }).error);
+const conBaja = { items: b.items, sec: b.sec };
+ok('lo dado de baja no cuenta en los números', (() => { const s = I.invResumen(conBaja.items); return s.articulos === 2 && s.unidades === 7 && s.valor === 860 && s.bajas === 1; })());
+ok('el serial de algo dado de baja se puede volver a cargar (el equipo se repuso)', !ap(conBaja, { tipo: 'agregar', datos: { nombre: 'Laptop nueva', cantidad: 1, serial: 'LAP-01' } }).error);
+ok('...y entonces el viejo ya no vuelve a «en uso» con ese mismo serial', (() => { const n = ap(conBaja, { tipo: 'agregar', datos: { nombre: 'Laptop nueva', cantidad: 1, serial: 'LAP-01' } }); return /su serial ahora lo tiene INV-004/.test(ap({ items: n.items, sec: n.sec }, { tipo: 'restaurar', id: idNuevo }).error); })());
+ok('volver a poner en uso le quita la baja', (() => { const v = ap(conBaja, { tipo: 'restaurar', id: idNuevo }); return !v.item.baja && I.invResumen(v.items).articulos === 3; })());
+ok('borrar del todo lo saca de la lista, y el código no se vuelve a usar', (() => { const d = ap(base, { tipo: 'borrar', id: idNuevo }); const n = ap({ items: d.items, sec: d.sec }, { tipo: 'agregar', datos: { nombre: 'Otra', cantidad: 1 } }); return d.items.length === 2 && n.item.codigo === 'INV-004'; })());
+ok('un cambio que no existe no hace nada', !!ap(base, { tipo: 'explotar' }).error);
+ok('antes de llegar al tope del documento se avisa (no falla callado)', /tope/.test(ap({ items: Array.from({ length: 3000 }, (_, i) => ({ id: 'x' + i, codigo: I.invCodigo(i + 1), nombre: 'A'.repeat(90), nota: 'B'.repeat(250), cantidad: 1 })), sec: 3000 }, { tipo: 'agregar', datos: { nombre: 'Una más', cantidad: 1 } }).error) && I.INV_TOPE_BYTES < 1048576);
+ok('después de INV-999 sigue INV-1000', I.invCodigo(999) === 'INV-999' && I.invCodigo(1000) === 'INV-1000' && I.invNumDeCodigo('INV-1000') === 1000 && I.invNumDeCodigo('otra cosa') === 0);
+
+// ════════ 2. Buscar, filtrar, ordenar ════════
+const L = [
+  { id: 'a', codigo: 'INV-001', nombre: 'Impresora láser', categoria: 'Impresora', marca: 'HP M404', serial: 'VNB-3', ubicacion: 'Oficina', area: 'Recepción', responsable: 'María José', cantidad: 1, valorUnit: 200, estado: 'Para reparar', creado: '2026-11-01T10:00:00.000Z' },
+  { id: 'b', codigo: 'INV-002', nombre: 'Sillas', categoria: 'Silla', ubicacion: 'Concesionario: X', cantidad: 6, valorUnit: 30, estado: 'Bueno', creado: '2026-11-02T10:00:00.000Z' },
+  { id: 'c', codigo: 'INV-010', nombre: 'Monitor', categoria: 'Monitor', ubicacion: 'Oficina', cantidad: 1, valorUnit: 500, estado: 'Dañado', creado: '2026-11-03T10:00:00.000Z' },
+  { id: 'd', codigo: 'INV-003', nombre: 'Teléfono', categoria: 'Teléfono / Celular', ubicacion: 'Oficina', cantidad: 1, valorUnit: 100, estado: 'Bueno', creado: '2026-11-04T10:00:00.000Z', baja: { motivo: 'Se perdió', fecha: '2026-11-20', por: 'Ana' } }
+];
+const ids = l => l.map(x => x.id).join('');
+ok('la vista «en uso» no trae lo dado de baja, y la de bajas solo eso', ids(I.invFiltrar(L, { vista: 'uso' })) === 'abc' && ids(I.invFiltrar(L, { vista: 'bajas' })) === 'd');
+ok('se busca sin tildes ni mayúsculas, por nombre, marca, serial, área o responsable', ['impresora laser', 'hp', 'vnb3', 'recepcion', 'maria jose', 'INV-001', 'inv001'].every(q => ids(I.invFiltrar(L, { vista: 'uso', q })) === 'a'));
+ok('varias palabras: tienen que estar todas', ids(I.invFiltrar(L, { vista: 'uso', q: 'impresora recepcion' })) === 'a' && ids(I.invFiltrar(L, { vista: 'uso', q: 'impresora caja' })) === '');
+ok('filtros por categoría, ubicación y estado', ids(I.invFiltrar(L, { vista: 'uso', cat: 'Silla' })) === 'b' && ids(I.invFiltrar(L, { vista: 'uso', ubicacion: 'Oficina' })) === 'ac' && ids(I.invFiltrar(L, { vista: 'uso', estado: 'Dañado' })) === 'c');
+ok('órdenes: lo último, por código (INV-010 después de INV-003), por nombre y por valor', ids(I.invOrdenar(L, 'reciente')) === 'dcba' && ids(I.invOrdenar(L, 'codigo')) === 'abdc' && ids(I.invOrdenar(L, 'nombre')) === 'acbd' && ids(I.invOrdenar(L, 'valor')) === 'cabd');
+const res = I.invResumen(L);
+ok('el resumen: artículos, unidades, valor, por revisar y por categoría', res.articulos === 3 && res.unidades === 8 && res.valor === 880 && res.revisar === 2 && res.bajas === 1 && res.porCat[0].cat === 'Silla' && res.porCat[0].n === 6 && res.porCat[0].val === 180);
+ok('las ubicaciones: oficina, cada concesionario y las que ya se escribieron', I.invUbicaciones(L, [{ id: 1, nombre: 'MOTOS A' }, { id: 2, nombre: 'VIEJO', eliminado: true }]).join('|') === 'Oficina|Concesionario: MOTOS A|Otro lugar|Concesionario: X');
+ok('las sugerencias no repiten lo mismo escrito distinto', I.invSugerencias([{ area: 'Caja' }, { area: 'caja' }, { area: 'CAJA ' }, { area: 'Recepción' }, {}], 'area').length === 2);
+ok('la fila del Excel trae todo, también lo que no cabe en pantalla', I.INV_EXCEL_COLS.length === 16 && I.invFilaExcel(L[0]).length === 16 && I.invFilaExcel(L[0])[4] === 'VNB-3' && I.invFilaExcel(L[1])[10] === 180);
+
+// ════════ 3. Etiquetas ════════
+const patron = t => I.invCode39(t).map(w => (w === 5 ? '1' : '0')).join('');
+ok('el código de barras es Code 39 de verdad (inicio y fin con *, y las letras de la tabla)', patron('A') === '010010100' + '0' + '100001001' + '0' + '010010100' && patron('1').slice(10, 19) === '100100001' && patron('-').slice(10, 19) === '010000101' && patron('U').slice(10, 19) === '110000001' && patron('Z').slice(10, 19) === '011010000');
+ok('...cada letra con 3 anchos y 6 angostos', (() => { const a = I.invCode39('INV-0123456789'); const letras = []; for (let i = 0; i < a.length; i += 10) letras.push(a.slice(i, i + 9)); return letras.length === 16 && letras.every(l => l.filter(w => w === 5).length === 3 && l.length === 9); })());
+ok('...y lo que no se puede codificar se quita (nada de texto raro en la barra)', I.invCode39('<b>').length === I.invCode39('B').length && I.invCode39('').length === 0);
+const etq = I.invEtiquetasDe(L, true);
+ok('una etiqueta por unidad: 6 sillas son 6; lo dado de baja no lleva', etq.length === 8 && etq.filter(x => x.id === 'b').length === 6 && !etq.some(x => x.id === 'd') && I.invEtiquetasDe(L, false).length === 3);
+ok('...lo que todavía no tiene código no saca etiqueta, y una fila enorme tiene tope', I.invEtiquetasDe([{ id: 'z', nombre: 'Sin código', cantidad: 1 }], true).length === 0 && I.invEtiquetasDe([{ id: 'm', codigo: 'INV-001', cantidad: 5000 }], true).length === I.INV_ETQ_TOPE);
+ok('las hojas se cuentan según el tamaño', I.invEtiquetasHojas(24, 'mediana') === 1 && I.invEtiquetasHojas(25, 'mediana') === 2 && I.invEtiquetasHojas(25, 'grande') === 3 && I.invEtiquetasHojas(40, 'pequena') === 1 && I.invEtiquetasHojas(0, 'mediana') === 0);
+ok('la hoja cabe en una carta con sus márgenes', I.INV_ETQ_HOJA.ancho + 2 * I.INV_ETQ_HOJA.margen <= 215.9 && I.INV_ETQ_HOJA.alto + 2 * I.INV_ETQ_HOJA.margen <= 279.4);
+const docE = I.invEtiquetasDoc(I.invEtiquetasDe([{ id: 'x', codigo: 'INV-007', nombre: '<img src=x onerror=alert(1)>', marca: 'A&B', serial: '"S1"', cantidad: 1 }].concat(L), true), 'mediana', 'PAGASI <26>');
+ok('la hoja de etiquetas: una por artículo, con código, nombre, serial, empresa y barras', (docE.match(/class="e"/g) || []).length === 9 && />INV-007</.test(docE) && /S\/N VNB-3/.test(docE) && /Propiedad de PAGASI &lt;26&gt;/.test(docE) && (docE.match(/<svg /g) || []).length === 9 && /@page\{size:Letter;margin:9mm\}/.test(docE));
+ok('...y un nombre con código no se cuela en la hoja', !/<img src=x/.test(docE) && /&lt;img src=x onerror=alert\(1\)&gt;/.test(docE) && /A&amp;B/.test(docE) && /&quot;S1&quot;/.test(docE));
+ok('con más etiquetas que las que caben, van en varias hojas', (I.invEtiquetasDoc(Array.from({ length: 25 }, (_, i) => ({ codigo: I.invCodigo(i + 1), nombre: 'X' })), 'mediana', 'P').match(/class="hoja"/g) || []).length === 2);
+
+// ════════ 4. El panel ════════
+function elemento(){ return { innerHTML:'', textContent:'', value:'', className:'', id:'', style:{}, dataset:{}, checked:false, disabled:false, parentNode:null, classList:{add(){},remove(){},contains(){return false;},toggle(){}}, children:[], appendChild(){}, removeChild(){}, remove(){}, insertBefore(){}, setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}, addEventListener(){}, removeEventListener(){}, click(){}, focus(){}, blur(){}, select(){}, closest(){return null;}, matches(){return false;}, getBoundingClientRect(){return {top:0,left:0,width:0,height:0,bottom:0,right:0};}, querySelector(){return null;}, querySelectorAll(){return [];} }; }
+const els = {}, abiertas = [];
+const doc = { getElementById(id){ return els[id] || (els[id] = elemento()); }, querySelector(){ return null; }, querySelectorAll(){ return []; }, createElement(){ return elemento(); }, createTextNode(){ return elemento(); }, head:elemento(), body:elemento(), documentElement:elemento(), addEventListener(){}, removeEventListener(){}, title:'' };
+const ctx = { console:{log(){},warn(){},error(){}}, setTimeout(){return 0;}, clearTimeout(){}, setInterval(){return 0;}, clearInterval(){}, requestAnimationFrame(){return 0;},
+  document:doc, navigator:{userAgent:'node',language:'es'}, location:{href:'https://pagasi.io/admin.html',search:'',hash:'',pathname:'/admin.html'},
+  localStorage:{getItem(){return null;},setItem(){},removeItem(){}}, sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},
+  fetch(){ return Promise.resolve({ok:true,json:()=>Promise.resolve({})}); }, alert(){}, prompt(){ return ''; }, confirm(){ return true; },
+  open(){ const w = { html:'', document:{ write(h){ w.html += h; }, close(){} } }; abiertas.push(w); return ctx._sinVentanas ? null : w; }, db:null, storage:null, firebase:undefined, innerWidth:1440, innerHeight:900, PG:{} };
+ctx.MutationObserver=function(){return {observe(){},disconnect(){}};}; ctx.IntersectionObserver=function(){return {observe(){},disconnect(){},unobserve(){}};};
+ctx.ResizeObserver=function(){return {observe(){},disconnect(){}};}; ctx.addEventListener=function(){}; ctx.removeEventListener=function(){};
+ctx.matchMedia=function(){return {matches:false,addListener(){},addEventListener(){}};}; ctx.getComputedStyle=function(){return {getPropertyValue(){return '';}};};
+ctx.scrollTo=function(){}; ctx.history={state:null,pushState(){},replaceState(){},back(){}}; ctx.window=ctx;
+const admin = src('admin.html');
+const archivos = [...admin.matchAll(/src="((?:assets|logic|modules)\/[^"?]+\.js)/g)].map(m=>m[1]);
+vm.createContext(ctx); vm.runInContext(archivos.map(f=>src(f)).join('\n;\n'), ctx, {filename:'app.js'});
+const avisos = [], bitacora = []; ctx.toast = (m, t) => { avisos.push((t || 'info') + ':' + m); };
+ctx.logActividad = (a, m, t, d) => { bitacora.push(a + ':' + m + ':' + t); };
+let cerradas = 0; ctx.closeM = () => { cerradas++; };
+ctx.setMicon = () => {};   // el ícono de la ventana necesita un DOM de verdad
+const S = ctx.S, dentro = expr => vm.runInContext(expr, ctx);
+const como = (rol, permisos) => { S.currentUser = { uid: 'U-' + rol, nombre: rol + ' de prueba', email: 'x@ejemplo.com', rol, permisos: permisos || [] }; };
+const vueltas = async n => { for (let i = 0; i < (n || 25); i++) await new Promise(r => setImmediate(r)); };
+// Base de mentira con el documento del inventario y transacciones (lee y escribe lo último, como la de verdad)
+function baseFalsa(docInv){
+  const B = { doc: docInv, escritos: 0, lecturas: 0, falla: null, oyentes: [] };
+  const ref = { get(){ B.lecturas++; return B.falla ? Promise.reject(B.falla) : Promise.resolve({ exists: !!B.doc, data: () => JSON.parse(JSON.stringify(B.doc)) }); },
+    onSnapshot(cb){ B.oyentes.push(cb); return () => {}; } };
+  B.collection = () => ({ doc: () => ref });
+  B.runTransaction = fn => Promise.resolve().then(() => fn({ get: r => r.get(), set(_r, d){ if (B.falla) throw B.falla; B.doc = JSON.parse(JSON.stringify(d)); B.escritos++; } }));
+  return B;
+}
+
+(async () => {
+  // ── 4a. Está en el menú, con su permiso, y ya no en Finanzas ──
+  const app = src('assets/pagasi-app.js'), rep = src('modules/reportes.js');
+  ok('es un módulo del menú: lista, nombre, ícono, los dos menús y el del teléfono', dentro('MODULOS').some(m => m.id === 'inventario' && m.label === 'Inventario de oficina' && m.grupo === 'Sistema') && dentro('PGL.inventario') === 'Inventario de oficina' && !!dentro('PG_NAVICONS.inventario')
+    && (app.match(/'catalogo','inventario'\]\}/g) || []).length === 2 && /'inventario'/.test(src('logic/movil-navegacion.js')) && /inventario:'Equipos y muebles de la oficina'/.test(src('logic/movil-navegacion.js')));
+  ok('los administradores nuevos lo traen; los demás roles no', dentro('ROL_PERMISOS').Administrador.includes('inventario') && ['Gerente', 'Cobrador', 'Vendedor', 'Contador', 'Empleado', 'Vendedor Concesionario'].every(x => !(dentro('ROL_PERMISOS')[x] || []).includes('inventario')));
+  ok('sale en «Quién ve qué» para dárselo a quien haga falta', dentro('_qvColumnas()').some(c => c.id === 'inventario' && c.label === 'Inventario de oficina'));
+  ok('la página carga la lógica antes que la pantalla', admin.indexOf('logic/inventario-oficina.js') > 0 && admin.indexOf('modules/inventario.js') > admin.indexOf('logic/inventario-oficina.js'));
+  ok('salió de Finanzas: ni la pestaña ni su código viejo', !/Inventario de oficina/.test(rep.replace(/\/\/[^\n]*/g, '')) && !/_renderTabInventario|invAgregar|inv-nombre/.test(rep) && /if\(S\.reportesTab === 'inventario'\) S\.reportesTab = 'dashfin';/.test(rep));
+  ok('ya nadie guarda la lista completa desde su memoria', !/DB\.saveInventarioOficina\s*=/.test(app) && !/saveInventarioOficina\(/.test(archivos.map(f => src(f)).join('\n')) && !/setItem\('pagasi_inv_oficina'/.test(src('modules/inventario.js') + src('logic/inventario-oficina.js')));
+  ok('las Reglas no cambian: sigue en config/inventarioOficina', /collection\('config'\)\.doc\('inventarioOficina'\)/.test(src('logic/inventario-oficina.js')) && !/inventario/i.test(src('firestore.rules')));
+
+  // ── 4b. Quién entra ──
+  como('Administrador'); ok('el administrador entra', ctx.invPuedeVer() === true && ctx.hasModuleAccess('inventario') === true);
+  como('Empleado', ['dash', 'inventario']); ok('quien tiene el permiso entra, y sin tener Finanzas', ctx.invPuedeVer() === true && ctx.hasModuleAccess('inventario') === true && ctx.hasModuleAccess('reportes') === false);
+  como('Gerente', ['dash', 'reportes', 'cuentas']); ok('tener Finanzas ya no da el inventario', ctx.invPuedeVer() === false && ctx.hasModuleAccess('inventario') === false && /lo ven los administradores/.test(ctx.PG.inventario()));
+  como('Vendedor Concesionario', ['inventario']); ok('un vendedor de concesionario nunca, aunque le marquen el permiso', ctx.invPuedeVer() === false && ctx.hasModuleAccess('inventario') === false);
+
+  // ── 4c. Guardar: cada cambio sobre lo que hay en la base ──
+  como('Empleado', ['dash', 'inventario']);
+  let B = baseFalsa({ items: [{ id: 'inv_1', nombre: 'Primero', cantidad: 1, valorUnit: 10, creado: '2026-01-01T00:00:00.000Z' }], actualizado: 'x' }); ctx.db = B;
+  S.inventarioOficina = [];   // esta pantalla está "vieja": no ha visto nada
+  const g1 = await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 4 } });
+  ok('aunque esta pantalla no hubiera visto lo de otra persona, guardar NO lo borra', B.doc.items.length === 2 && B.doc.items[0].id === 'inv_1' && g1.item.codigo === 'INV-002' && B.doc.sec === 2 && B.doc.actualizadoPor === 'Empleado de prueba');
+  // Dos personas con la pantalla vieja cargan a la vez: quedan las dos cosas
+  S.inventarioOficina = [];
+  await Promise.all([ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Monitor', cantidad: 1 } }), ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Teclado', cantidad: 1 } })]);
+  ok('dos cargas seguidas desde pantallas viejas: quedan las dos, con códigos distintos', B.doc.items.length === 4 && new Set(B.doc.items.map(x => x.codigo)).size === 4 && B.doc.sec === 4);
+  ok('...y la pantalla queda con la lista de la base', S.inventarioOficina.length === 4);
+  const antes = JSON.stringify(B.doc);
+  let fallo = null; try { await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: '' } }); } catch (x) { fallo = x; }
+  ok('un cambio que no pasa la revisión no escribe nada', fallo && /Escribe qué es/.test(fallo.message) && JSON.stringify(B.doc) === antes);
+  fallo = null; try { await ctx.invGuardar({ tipo: 'borrar', id: 'inv_1' }); } catch (x) { fallo = x; }
+  ok('borrar del todo: solo un administrador (quien no lo es, da de baja)', fallo && /Solo un administrador/.test(fallo.message) && B.doc.items.length === 4);
+  como('Vendedor', ['dash']); fallo = null; try { await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Colado', cantidad: 1 } }); } catch (x) { fallo = x; }
+  ok('sin el permiso no se guarda nada', fallo && /permiso/.test(fallo.message) && B.doc.items.length === 4);
+  como('Administrador');
+  B.falla = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+  fallo = null; try { await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'X', cantidad: 1 } }); } catch (x) { fallo = x; }
+  ok('si la base no deja, el aviso lo dice en cristiano', fallo && /La base no dejó guardar/.test(fallo.message));
+  B.falla = Object.assign(new Error('Failed to get document because the client is offline.'), { code: 'unavailable' });
+  fallo = null; try { await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'X', cantidad: 1 } }); } catch (x) { fallo = x; }
+  ok('sin internet: dice que NO se guardó', fallo && /No hay conexión: no se guardó/.test(fallo.message));
+  B.falla = null;
+  // Compañía nueva: el documento todavía no existe
+  B = baseFalsa(null); ctx.db = B; S.inventarioOficina = [];
+  await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'El primero', cantidad: 1 } });
+  ok('si el documento no existe todavía, el primer artículo lo crea', B.doc.items.length === 1 && B.doc.items[0].codigo === 'INV-001');
+
+  // ── 4d. La pantalla ──
+  B = baseFalsa({ sec: 3, items: [
+    { id: 'inv_a', codigo: 'INV-001', nombre: '<img src=x onerror=alert(1)>', categoria: 'Laptop', marca: 'M"1', serial: 'S-1', ubicacion: 'Oficina', area: 'Caja', responsable: "O'Neil", cantidad: 1, valorUnit: 100, estado: 'Para reparar', nota: '<b>n</b>', creado: '2026-11-01T10:00:00.000Z', creadoPor: 'Ana' },
+    { id: "inv_b');alert(1);('", codigo: 'INV-002', nombre: 'Sillas', categoria: 'Silla', ubicacion: 'Oficina', cantidad: 6, valorUnit: 30, estado: 'Bueno', creado: '2026-11-02T10:00:00.000Z' },
+    { id: 'inv_c', codigo: 'INV-003', nombre: 'Teléfono', categoria: 'Teléfono / Celular', ubicacion: 'Oficina', cantidad: 1, valorUnit: 140, estado: 'Bueno', creado: '2026-11-03T10:00:00.000Z', baja: { motivo: 'Se perdió', fecha: '2026-11-20', por: 'Ana', nota: '' } }] });
+  ctx.db = B; S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); S.page = 'inventario'; S.concesionarios = [];
+  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat=''; _iv.ubicacion=''; _iv.estado=''; _iv.orden='reciente'; window._ivCodigosHecho=false;");
+  let h = ctx.PG.inventario();
+  ok('la página trae título, botones, resumen, buscador, filtros y la lista', /Inventario de oficina/.test(h) && /onclick="invAbrir\(''\)">＋ Agregar artículo/.test(h) && /invExcel\(\)/.test(h) && /invImprimir\(\)/.test(h) && /invEtiquetas\(''\)/.test(h) && /id="inv-q"/.test(h) && /id="inv-resumen"/.test(h) && /id="inv-selects"/.test(h) && /En uso \(2\)/.test(h) && /Dados de baja \(1\)/.test(h));
+  ok('los números de arriba: 2 artículos, 7 unidades, $280, 1 por revisar', /<div class="st-v"[^>]*>2<\/div><div class="st-l">Artículos/.test(h) && />7<\/div><div class="st-l">Unidades/.test(h) && /280,00<\/div><div class="st-l">Valor total/.test(h) && />1<\/div><div class="st-l">Por revisar/.test(h));
+  ok('lo que escribe la gente va escapado (nombre, nota, marca, responsable)', !/<img src=x/.test(h) && /&lt;img src=x onerror=alert\(1\)&gt;/.test(h) && !/<b>n<\/b>/.test(h) && /M&quot;1/.test(h) && /O&#39;Neil/.test(h));
+  ok('ningún dato de la base va dentro de un onclick: el id viaja en data-id', !/onclick="[^"]*inv_/.test(h) && /data-id="inv_a" onclick="invAbrir\(this\.dataset\.id\)"/.test(h) && /data-id="inv_b&#39;\);alert\(1\);\(&#39;"/.test(h));
+  ok('se pinta la tabla (computadora) y las tarjetas (teléfono), y la hoja de estilos cambia entre una y otra', /class="inv-tabla"/.test(h) && /class="inv-cards"/.test(h) && (h.match(/class="inv-card"/g) || []).length === 2 && /@media \(max-width:860px\)\{\s*\.inv-tabla-wrap\{display:none\}\.inv-cards\{display:flex\}/.test(src('assets/pagasi.css')));
+  ok('cada fila: editar, duplicar y dar de baja', (h.match(/>Editar<\/button>/g) || []).length === 4 && (h.match(/>Duplicar<\/button>/g) || []).length === 4 && (h.match(/>Dar de baja<\/button>/g) || []).length === 4);
+  ok('al abrir se escucha la base (lo que carga otro aparece solo)', B.oyentes.length === 1);
+  B.oyentes[0]({ exists: true, data: () => ({ items: B.doc.items.concat([{ id: 'inv_d', codigo: 'INV-004', nombre: 'Llegó de otra pantalla', cantidad: 1, valorUnit: 0, creado: '2026-11-28T10:00:00.000Z' }]) }) });
+  ok('...y se repinta el resumen, las pestañas y la lista (no el buscador, para no quitarle el cursor a quien escribe)', /Llegó de otra pantalla/.test(els['inv-lista'].innerHTML) && /En uso \(3\)/.test(els['inv-tabs'].innerHTML) && />3<\/div><div class="st-l">Artículos/.test(els['inv-resumen'].innerHTML));
+  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items));
+  ctx.invBuscar('sillas'); ok('buscar deja solo lo que coincide', (els['inv-lista'].innerHTML.match(/class="inv-card"/g) || []).length === 1 && /Con el filtro: 1 artículo · 6 unidades/.test(els['inv-lista'].innerHTML));
+  ctx.invBuscar('zzz'); ok('si nada coincide lo dice y ofrece quitar el filtro', /Nada coincide/.test(els['inv-lista'].innerHTML) && /invLimpiarFiltros\(\)/.test(els['inv-lista'].innerHTML));
+  ctx.invLimpiarFiltros(); ctx.invCat('Silla'); ok('tocar una categoría filtra, y tocarla otra vez quita el filtro', dentro('_iv.cat') === 'Silla' && /class="inv-chip on" data-cat="Silla"/.test(els['inv-resumen'].innerHTML) && (ctx.invCat('Silla'), dentro('_iv.cat') === ''));
+  ctx.invVista('bajas'); const hb = els['inv-lista'].innerHTML;
+  ok('en «Dados de baja»: motivo, fecha, quién, y volver a poner en uso', /Se perdió/.test(hb) && /20\/11\/2026/.test(hb) && />Volver a poner en uso<\/button>/.test(hb) && /invRestaurar\(this\.dataset\.id\)/.test(hb));
+  ok('...«Borrar» solo le sale al administrador', />Borrar<\/button>/.test(hb) && (como('Empleado', ['inventario']), ctx.invPintar(), !/>Borrar<\/button>/.test(els['inv-lista'].innerHTML)));
+  como('Administrador'); ctx.invVista('uso');
+  S.inventarioOficina = []; ctx.invPintar(); ok('vacío: dice por dónde empezar', /Todavía no hay nada cargado/.test(els['inv-lista'].innerHTML));
+  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items));
+
+  // ── 4e. La ventana de agregar y el aviso de guardado ──
+  ctx.invAbrir('');
+  ok('la ventana de agregar: 12 casillas, solo el nombre obligatorio, y «Guardar y cargar otro»', ['iv_nombre', 'iv_cat', 'iv_marca', 'iv_serial', 'iv_cant', 'iv_ubic', 'iv_area', 'iv_resp', 'iv_estado', 'iv_valor', 'iv_fecha', 'iv_nota'].every(k => new RegExp('id="' + k + '"').test(els.mbd.innerHTML)) && /Solo el nombre es obligatorio/.test(els.msb.textContent) && /Guardar y cargar otro/.test(els.mft.innerHTML) && els.mtt.textContent === 'Agregar artículo');
+  ok('...la fecha de compra viene vacía (antes salía la de hoy)', /id="iv_fecha" type="date" max="\d{4}-\d{2}-\d{2}" value=""/.test(els.mbd.innerHTML));
+  const llenar = d => { ['iv_nombre', 'iv_cat', 'iv_marca', 'iv_serial', 'iv_cant', 'iv_ubic', 'iv_area', 'iv_resp', 'iv_estado', 'iv_valor', 'iv_fecha', 'iv_nota'].forEach(k => { els[k] = elemento(); }); Object.keys(d).forEach(k => { els['iv_' + k].value = d[k]; }); };
+  llenar({ nombre: 'Laptop nueva', cat: 'Laptop', serial: 'ln-9', cant: '1', ubic: 'Oficina', area: 'Ventas', resp: 'Luis', estado: 'Nuevo', valor: '500' });
+  avisos.length = 0; cerradas = 0; bitacora.length = 0; B.falla = Object.assign(new Error('offline'), { code: 'unavailable' });
+  let p = ctx.invGuardarForm('', false); await p; await vueltas();
+  ok('si la base falla: NO dice «guardado», la ventana sigue abierta y no se anota en la bitácora', avisos.length === 1 && /^error:No hay conexión/.test(avisos[0]) && cerradas === 0 && bitacora.length === 0 && B.doc.items.length === 3 && ctx._ivGuardando === false);
+  B.falla = null; avisos.length = 0;
+  p = ctx.invGuardarForm('', false); const doble = ctx.invGuardarForm('', false); await p; await vueltas();
+  ok('con la base bien: guarda, avisa con el código, cierra y queda en la bitácora', B.doc.items.length === 4 && avisos.length === 1 && /^success:INV-004 · Guardado en el inventario/.test(avisos[0]) && cerradas === 1 && bitacora.join() === 'inventario_agregado:inventario:INV-004');
+  ok('un doble clic no lo guarda dos veces', doble === false && B.doc.items.filter(x => x.nombre === 'Laptop nueva').length === 1);
+  ok('«cargar otro» recuerda dónde estabas parado (ubicación, área, responsable)', dentro('_iv.pegajoso.area') === 'Ventas' && dentro('_iv.pegajoso.responsable') === 'Luis' && dentro('_iv.pegajoso.ubicacion') === 'Oficina');
+  llenar({ nombre: '', cant: '1' }); avisos.length = 0;
+  ok('sin nombre: avisa y no llama a la base', ctx.invGuardarForm('', false) === false && /^error:Escribe qué es/.test(avisos[0]) && B.doc.items.length === 4);
+  ctx.invAbrir('inv_a');
+  ok('editar: trae sus datos, dice quién lo cargó, y el administrador puede borrar o sacar su etiqueta', els.mtt.textContent === 'Editar INV-001' && /value="S-1"/.test(els.mbd.innerHTML) && /Lo cargó Ana el 01\/11\/2026/.test(els.mbd.innerHTML) && /Borrar del todo/.test(els.mft.innerHTML) && /invEtiquetas\(this\.dataset\.id\)/.test(els.mft.innerHTML) && !/Guardar y cargar otro/.test(els.mft.innerHTML));
+  como('Empleado', ['inventario']); ctx.invAbrir('inv_a'); ok('...a quien no es administrador no le sale «Borrar del todo»', !/Borrar del todo/.test(els.mft.innerHTML)); como('Administrador');
+  ctx.invAbrir('', 'inv_a');
+  ok('duplicar: mismos datos, sin el serial ni la nota, y cantidad 1', els.mtt.textContent === 'Cargar otro igual' && /id="iv_serial"[^>]*value=""/.test(els.mbd.innerHTML) && /id="iv_nota"[^>]*value=""/.test(els.mbd.innerHTML) && /id="iv_area"[^>]*value="Caja"/.test(els.mbd.innerHTML));
+
+  // ── 4f. Etiquetas desde la pantalla ──
+  ctx.invLimpiarFiltros(); avisos.length = 0; abiertas.length = 0; cerradas = 0;
+  els.iv_e_tam = elemento(); els.iv_e_tam.value = 'mediana'; els.iv_e_uni = elemento(); els.iv_e_uni.checked = true;   // (en el navegador salen así marcadas)
+  ctx.invEtiquetas('');
+  ok('la ventana de etiquetas: tamaño, una por unidad, y cuántas salen', els.mtt.textContent === 'Etiquetas para imprimir' && /id="iv_e_tam"/.test(els.mbd.innerHTML) && /Medianas \(24 por hoja\)/.test(els.mbd.innerHTML) && /id="iv_e_uni" checked/.test(els.mbd.innerHTML) && els.iv_e_cuenta.textContent === '8 etiquetas · 1 hoja');
+  els.iv_e_tam = elemento(); els.iv_e_tam.value = 'grande'; els.iv_e_uni = elemento(); els.iv_e_uni.checked = false; ctx._ivEtqCuenta();
+  ok('...al cambiar el tamaño o quitar «por unidad» la cuenta cambia', els.iv_e_cuenta.textContent === '3 etiquetas · 1 hoja');
+  ctx.invEtiquetasAbrir();
+  ok('se abre la hoja en otra ventana, con sus etiquetas, y queda en la bitácora', abiertas.length === 1 && (abiertas[0].html.match(/class="e"/g) || []).length === 3 && /Propiedad de /.test(abiertas[0].html) && cerradas === 1 && /inventario_etiquetas:inventario:/.test(bitacora.join()));
+  ctx._sinVentanas = true; avisos.length = 0; cerradas = 0; ctx.invEtiquetasAbrir();
+  ok('si el navegador bloquea la ventana, lo dice (y no cierra)', /^error:El navegador bloqueó la ventana/.test(avisos[0]) && cerradas === 0); ctx._sinVentanas = false;
+  avisos.length = 0; ctx.invEtiquetas('inv_c');
+  ok('algo dado de baja no saca etiqueta', /^info:Ese artículo no lleva etiqueta/.test(avisos[0]));
+
+  // ── 4g. Lo cargado antes de los códigos ──
+  B = baseFalsa({ items: [{ id: 'inv_v1', nombre: 'De antes', cantidad: 1, valorUnit: 5, creado: '2026-02-01T00:00:00.000Z' }] }); ctx.db = B;
+  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); dentro('window._ivCodigosHecho=false;');
+  ctx.PG.inventario(); await vueltas();
+  ok('al abrir el módulo, lo que no tenía código lo recibe (una sola escritura)', B.doc.items[0].codigo === 'INV-001' && B.escritos === 1 && S.inventarioOficina[0].codigo === 'INV-001');
+  ctx.PG.inventario(); await vueltas();
+  ok('...y con todo ya codificado no vuelve a escribir', B.escritos === 1);
+
+  console.log(`\n${pass} OK · ${fail} FALLA`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.log('FALLA la prueba se cayó: ' + (e && e.stack || e)); process.exit(1); });
