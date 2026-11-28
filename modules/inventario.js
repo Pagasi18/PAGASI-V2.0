@@ -3,12 +3,17 @@
 // módulo de finanzas y ponlo solo") y ahora tiene su permiso propio: lo ven los administradores y a quien se le
 // marque «Inventario de oficina» en Usuarios → Quién ve qué. La lógica y el guardado viven en
 // logic/inventario-oficina.js. Ningún dato de la base va escrito dentro de un onclick: va en data-….
-var _iv = { vista: 'uso', q: '', cat: '', ubicacion: '', estado: '', orden: 'reciente', pegajoso: null };
+var _iv = { vista: 'uso', q: '', cat: '', ubicacion: '', estado: '', orden: 'reciente', pegajoso: null, ventana: 0, antes: null };
+// Cada ventana del inventario lleva una marca. Un guardado lento puede terminar cuando la persona ya cerró esa
+// ventana y abrió otra (de este módulo o de otro): solo se cierra o se reabre si la que está a la vista es la suya.
+function _ivMarca(){ _iv.ventana++; return '<input type="hidden" id="iv_ventana" value="' + _iv.ventana + '">'; }
+function _ivEsMiVentana(marca){ var el = $('iv_ventana'); return !!el && String(el.value) === String(marca) && $('ov').style.display !== 'none'; }
+function _ivPlural(n, uno, varios){ return n + ' ' + (n === 1 ? uno : varios); }
 
 function _ivLista(){ return (typeof S !== 'undefined' && Array.isArray(S.inventarioOficina)) ? S.inventarioOficina : []; }
 function _ivFiltros(){ return { vista: _iv.vista, q: _iv.q, cat: _iv.cat, ubicacion: _iv.ubicacion, estado: _iv.estado }; }
 function _ivVisibles(){ return invOrdenar(invFiltrar(_ivLista(), _ivFiltros()), _iv.orden); }
-function _ivFecha(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? (m[3] + '/' + m[2] + '/' + m[1]) : ''; }
+function _ivFecha(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(invDiaLocal(iso)); return m ? (m[3] + '/' + m[2] + '/' + m[1]) : ''; }
 function _ivHayFiltro(){ return !!(_iv.q || _iv.cat || _iv.ubicacion || _iv.estado); }
 function _ivEstadoColor(e){ return (e === 'Dañado' || e === 'Para reparar') ? 'var(--red)' : (e === 'Regular' ? 'var(--amber)' : 'var(--green)'); }
 
@@ -73,6 +78,7 @@ function _ivAcciones(x){
 function _ivListaHtml(){
   var aviso = _invEscucha.error ? '<div class="inv-aviso">' + invEsc(_invEscucha.error) + '</div>' : '';
   var todos = _ivLista(), filas = _ivVisibles(), bajas = _iv.vista === 'bajas';
+  if(!filas.length && !todos.length && !_invEscucha.listo && !_invEscucha.error) return '<div class="card inv-vacio"><div class="inv-vacio-t">Cargando el inventario…</div></div>';
   if(!filas.length){
     var hayAlgo = todos.some(function(x){ return bajas ? !invEnUso(x) : invEnUso(x); });
     var msg = _ivHayFiltro() && hayAlgo
@@ -151,7 +157,8 @@ function invAbrir(id, idModelo){
     + '<div class="fg"><label>Valor de cada uno (USD)</label><input class="fi" id="iv_valor" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" value="' + ((parseFloat(base.valorUnit) || 0) > 0 ? parseFloat(base.valorUnit) : '') + '"></div>'
     + '<div class="fg"><label>Fecha de compra (si se sabe)</label><input class="fi" id="iv_fecha" type="date" max="' + invHoy() + '" value="' + v('fecha') + '"></div>'
     + '<div class="fg inv-ancho"><label>Nota</label><input class="fi" id="iv_nota" maxlength="300" placeholder="Cualquier detalle: color, accesorios, factura…" value="' + v('nota') + '"></div>'
-    + '</div>' + quien;
+    + '</div>' + quien + _ivMarca();
+  _iv.antes = x ? _ivLeerForm() : null;      // al editar: cómo estaba cada casilla al abrir, para mandar solo lo que se toque
   S.saveFn = function(){ return invGuardarForm(x ? x.id : '', false); };
   var admin = typeof isAdminUser === 'function' && isAdminUser();
   $('mft').innerHTML = (x && admin ? '<button class="btn btn-g" style="color:var(--red);margin-right:auto" data-id="' + invEsc(x.id) + '" onclick="invBorrar(this.dataset.id)">Borrar del todo</button>' : '')
@@ -173,17 +180,26 @@ function invGuardarForm(id, otro){
   var datos = _ivLeerForm();
   var l = invLimpiar(datos, invHoy());
   if(l.error){ toast(l.error, 'error'); return false; }
+  var cambiados = null;
+  if(id && _iv.antes){
+    cambiados = INV_CAMPOS.filter(function(k){ return String(datos[k]) !== String(_iv.antes[k]); });
+    if(!cambiados.length){ toast('No cambiaste nada', 'info'); closeM(); return false; }
+  }
+  var marca = ($('iv_ventana') || {}).value;
   window._ivGuardando = true;
   var botones = document.querySelectorAll('#mft button'); Array.prototype.forEach.call(botones, function(b){ b.disabled = true; });
   var soltar = function(){ window._ivGuardando = false; Array.prototype.forEach.call(document.querySelectorAll('#mft button'), function(b){ b.disabled = false; }); };
-  return invGuardar(id ? { tipo: 'editar', id: id, datos: datos } : { tipo: 'agregar', datos: datos }).then(function(r){
+  return invGuardar(id ? { tipo: 'editar', id: id, datos: datos, cambiados: cambiados } : { tipo: 'agregar', datos: datos }).then(function(r){
     soltar();
     var it = r.item || {};
     if(typeof logActividad === 'function') logActividad(id ? 'inventario_editado' : 'inventario_agregado', 'inventario', it.codigo || '', { articulo: it.nombre || '', categoria: it.categoria || '', ubicacion: it.ubicacion || '' });
     toast((it.codigo ? it.codigo + ' · ' : '') + (id ? 'Cambios guardados' : 'Guardado en el inventario'), 'success');
-    _iv.pegajoso = { ubicacion: it.ubicacion, area: it.area, responsable: it.responsable, estado: it.estado === 'Dañado' || it.estado === 'Para reparar' ? 'Bueno' : it.estado };
-    closeM(); _ivSelects(); invPintar();
-    if(otro) invAbrir('');
+    // «Cargar otro» recuerda dónde estabas parado; solo al AGREGAR (editar un artículo no es estar parado ahí)
+    if(!id) _iv.pegajoso = { ubicacion: it.ubicacion, area: it.area, responsable: it.responsable, estado: it.estado === 'Dañado' || it.estado === 'Para reparar' ? 'Bueno' : it.estado };
+    var mia = _ivEsMiVentana(marca);
+    if(mia) closeM();
+    _ivSelects(); invPintar();
+    if(otro && mia && S.page === 'inventario') invAbrir('');
     return true;
   }, function(e){ soltar(); toast((e && e.message) || 'No se pudo guardar', 'error'); return false; });
 }
@@ -201,7 +217,7 @@ function invBaja(id){
     + '<div class="fg"><label>¿Qué pasó?</label><select class="fs" id="iv_b_motivo">' + INV_MOTIVOS_BAJA.map(function(mo){ return '<option>' + invEsc(mo) + '</option>'; }).join('') + '</select></div>'
     + '<div class="fg"><label>Fecha</label><input class="fi" id="iv_b_fecha" type="date" max="' + invHoy() + '" value="' + invHoy() + '"></div>'
     + '<div class="fg"><label>Nota (opcional)</label><input class="fi" id="iv_b_nota" maxlength="200" placeholder="A quién se vendió, dónde se perdió, quién lo autorizó…"></div>'
-    + '</div>';
+    + '</div>' + _ivMarca();
   S.saveFn = function(){
     var g = function(k){ var el = $(k); return el ? el.value : ''; };
     return _ivCambio({ tipo: 'baja', id: id, motivo: g('iv_b_motivo'), fecha: g('iv_b_fecha'), nota: g('iv_b_nota') }, 'inventario_baja', 'Dado de baja', true);
@@ -211,13 +227,14 @@ function invBaja(id){
 }
 function _ivCambio(cambio, accion, aviso, cerrar){
   if(window._ivGuardando) return false;
+  var marca = ($('iv_ventana') || {}).value;
   window._ivGuardando = true;
   return invGuardar(cambio).then(function(r){
     window._ivGuardando = false;
     var it = r.item || {};
     if(typeof logActividad === 'function') logActividad(accion, 'inventario', it.codigo || '', { articulo: it.nombre || '', motivo: (it.baja && it.baja.motivo) || cambio.motivo || '' });
     toast((it.codigo ? it.codigo + ' · ' : '') + aviso, 'success');
-    if(cerrar) closeM();
+    if(cerrar && _ivEsMiVentana(marca)) closeM();
     _ivSelects(); invPintar();
     return true;
   }, function(e){ window._ivGuardando = false; toast((e && e.message) || 'No se pudo guardar', 'error'); return false; });
@@ -232,7 +249,7 @@ function invBorrar(id){
   $('msb').textContent = 'No queda ningún registro';
   $('modal-box').className = 'modal';
   $('mbd').innerHTML = '<div class="inv-baja-q"><b>' + invEsc(x.codigo || '') + '</b> · ' + invEsc(x.nombre || '') + '</div>'
-    + '<div style="font-size:13px;color:var(--ink2);line-height:1.6">Esto es solo para lo que se cargó por error (repetido o equivocado). Si el equipo se dañó, se vendió o se perdió, cierra esta ventana y usa <b>«Dar de baja»</b>: así queda anotado qué pasó.</div>';
+    + '<div style="font-size:13px;color:var(--ink2);line-height:1.6">Esto es solo para lo que se cargó por error (repetido o equivocado). Si el equipo se dañó, se vendió o se perdió, cierra esta ventana y usa <b>«Dar de baja»</b>: así queda anotado qué pasó.</div>' + _ivMarca();
   S.saveFn = function(){ return _ivCambio({ tipo: 'borrar', id: id }, 'inventario_borrado', 'Borrado', true); };
   $('mft').innerHTML = '<button class="btn btn-g" onclick="closeM()">Cancelar</button><button class="btn btn-d" onclick="saveM()">Borrar del todo</button>';
   $('ov').style.display = 'flex';
@@ -270,7 +287,7 @@ function invImprimir(){
       : '<td ' + td + '>' + invEsc(x.ubicacion || '') + (x.area ? ' · ' + invEsc(x.area) : '') + '</td><td ' + td + '>' + invEsc(x.responsable || '') + '</td><td ' + der + '>' + invCant(x) + '</td><td ' + der + '>' + fmt(invValor(x)) + '</td><td ' + td + '>' + invEsc(x.estado || '') + '</td>') + '</tr>';
   }).join('');
   var unidades = filas.reduce(function(a, x){ return a + invCant(x); }, 0), valor = filas.reduce(function(a, x){ return a + invValor(x); }, 0);
-  var html = '<div style="font-size:11px;color:#555;margin-bottom:8px">' + (bajas ? 'Dados de baja' : 'En uso') + ' · ' + filas.length + ' artículos · ' + unidades + ' unidades · ' + fmt(valor) + (_ivHayFiltro() ? ' · con filtro' : '') + '</div>'
+  var html = '<div style="font-size:11px;color:#555;margin-bottom:8px">' + (bajas ? 'Dados de baja' : 'En uso') + ' · ' + _ivPlural(filas.length, 'artículo', 'artículos') + ' · ' + _ivPlural(unidades, 'unidad', 'unidades') + ' · ' + fmt(valor) + (_ivHayFiltro() ? ' · con filtro' : '') + '</div>'
     + '<table style="width:100%;border-collapse:collapse"><thead><tr>' + cab + '</tr></thead><tbody>' + cuerpo + '</tbody></table>'
     + '<div style="display:flex;gap:60px;margin-top:46px;font-size:10.5px;color:#333"><div style="flex:1;border-top:1px solid #333;padding-top:5px">Revisado por</div><div style="flex:1;border-top:1px solid #333;padding-top:5px">Fecha</div></div>';
   _abrirVentanaImpresion('Inventario de oficina', html, { horizontal: true });
@@ -433,19 +450,26 @@ function invEtiquetasAbrir(){
   if(typeof logActividad === 'function') logActividad('inventario_etiquetas', 'inventario', etqs.length === 1 ? (etqs[0].codigo || '') : '', { etiquetas: etqs.length, tamano: _ivEtq.tam });
   closeM();
 }
-// Lo que se cargó cuando el inventario estaba en Finanzas no traía código. Se le pone una sola vez, al abrir
-// el módulo, para que todo salga con su código (y su etiqueta) sin esperar a que alguien guarde otra cosa.
-function _ivPonerCodigos(){
-  if(window._ivCodigosHecho || !_ivLista().some(function(x){ return x && !invNumDeCodigo(x.codigo); })) return;
-  window._ivCodigosHecho = true;
-  invGuardar({ tipo: 'codigos' }).then(function(){ _ivSelects(); invPintar(); }, function(){ window._ivCodigosHecho = false; });
+// Al abrir el módulo (una vez por sesión): se mira si en el documento de antes hay algo sin traer —lo que se cargó
+// cuando el inventario estaba en Finanzas, o lo que alguien agregue desde una pestaña vieja— o si hay artículos sin
+// código. Solo si hace falta se escribe (un cambio «aldia»). Si falla, se vuelve a intentar la próxima vez.
+function _ivPonerAlDia(){
+  if(window._ivAlDiaHecho || typeof db === 'undefined' || !db) return;
+  window._ivAlDiaHecho = true;
+  var fallo = function(){ window._ivAlDiaHecho = false; };
+  try {
+    invRevisarAlDia().then(function(falta){
+      if(!falta) return;
+      return invGuardar({ tipo: 'aldia' }).then(function(){ _ivSelects(); invPintar(); });
+    }).then(null, fallo);
+  } catch(e){ fallo(); }
 }
 
 // ── La página ────────────────────────────────────────────────────────────────
 PG.inventario = function(){
   if(!invPuedeVer()) return '<div class="page"><div class="empty" style="padding:60px 20px;text-align:center">El inventario de oficina lo ven los administradores y quien tenga ese permiso.</div></div>';
   invSuscribir(invPintar);
-  _ivPonerCodigos();
+  _ivPonerAlDia();
   return '<div class="page inv-pg">'
     + '<div class="card inv-cab"><div><div class="inv-titulo">Inventario de oficina</div>'
     + '<div class="inv-sub">Lo que tiene la empresa: computadoras, impresoras, teléfonos, muebles y demás. Cada cosa con su código, dónde está y quién la tiene.</div></div>'

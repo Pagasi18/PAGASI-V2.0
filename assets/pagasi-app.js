@@ -2411,7 +2411,7 @@ var DB = {
       db.collection('config').doc('planes').get(),
       lee('facturas'),
       lee('concesionarios'),
-      db.collection('config').doc('inventarioOficina').get(),
+      NADA,   // (28-nov-2026) aquí se bajaba config/inventarioOficina para todos; ahora el inventario de oficina lo lee su módulo al abrirlo
       sedesVC ? VACIO : db.collection('gps').get(),
       viaRT ? realtimeBootListo(45000) : NADA,
     ]).then(function(snaps){
@@ -2503,12 +2503,9 @@ var DB = {
       if(fac) S.facturas = fac;
       if(conc) S.concesionarios = conc;
       S.gps = snaps[14] ? read(snaps[14], true) : [];
-      try {
-        var _invDoc = snaps[13];
-        S.inventarioOficina = (_invDoc && _invDoc.exists && Array.isArray((_invDoc.data()||{}).items))
-          ? _invDoc.data().items
-          : (function(){ try{ return JSON.parse(localStorage.getItem('pagasi_inv_oficina')||'[]'); }catch(e){ return []; } })();
-      } catch(e){ S.inventarioOficina = S.inventarioOficina || []; }
+      // (28-nov-2026) El inventario de oficina ya no llega aquí ni se saca de la copia vieja del navegador
+      // ('pagasi_inv_oficina'): esa copia podía subirse a la base como si fuera la lista buena. Lo lee su módulo.
+      if(!Array.isArray(S.inventarioOficina)) S.inventarioOficina = [];
       // ── Admin total (sin sedes asignadas) → SIEMPRE arranca con "Todos" ──
       // Solo restauramos el concesionario guardado si el usuario tiene sedes específicas
       // asignadas (no es admin total). Esto evita que el admin se quede pegado en una sede.

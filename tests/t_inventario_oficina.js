@@ -125,13 +125,29 @@ ctx.setMicon = () => {};   // el ícono de la ventana necesita un DOM de verdad
 const S = ctx.S, dentro = expr => vm.runInContext(expr, ctx);
 const como = (rol, permisos) => { S.currentUser = { uid: 'U-' + rol, nombre: rol + ' de prueba', email: 'x@ejemplo.com', rol, permisos: permisos || [] }; };
 const vueltas = async n => { for (let i = 0; i < (n || 25); i++) await new Promise(r => setImmediate(r)); };
-// Base de mentira con el documento del inventario y transacciones (lee y escribe lo último, como la de verdad)
-function baseFalsa(docInv){
-  const B = { doc: docInv, escritos: 0, lecturas: 0, falla: null, oyentes: [] };
-  const ref = { get(){ B.lecturas++; return B.falla ? Promise.reject(B.falla) : Promise.resolve({ exists: !!B.doc, data: () => JSON.parse(JSON.stringify(B.doc)) }); },
-    onSnapshot(cb){ B.oyentes.push(cb); return () => {}; } };
-  B.collection = () => ({ doc: () => ref });
-  B.runTransaction = fn => Promise.resolve().then(() => fn({ get: r => r.get(), set(_r, d){ if (B.falla) throw B.falla; B.doc = JSON.parse(JSON.stringify(d)); B.escritos++; } }));
+// Base de mentira con los DOS documentos (el nuevo y el de antes) y transacciones estrictas, como las de verdad:
+// lo leído es una foto de ese instante; entre leer y escribir puede colarse otra; si alguien escribió lo que yo
+// leí, mi función se vuelve a ejecutar entera con lo nuevo. B.doc es el documento nuevo; B.viejo, el de antes.
+function baseFalsa(docNuevo, docViejo){
+  const B = { doc: docNuevo, viejo: docViejo || null, escritos: 0, escritosViejo: 0, lecturas: 0, intentos: 0, falla: null, oyentes: [], ver: { n: 0, v: 0 } };
+  const hacer = (k, campo) => ({ _k: k,
+    get(){ B.lecturas++; if (B.falla) return Promise.reject(B.falla); const foto = B[campo] ? JSON.parse(JSON.stringify(B[campo])) : null; return Promise.resolve({ exists: !!foto, data: () => foto }); },
+    set(d){ B[campo] = JSON.parse(JSON.stringify(d)); B.ver[k]++; if (k === 'n') B.escritos++; else B.escritosViejo++; return Promise.resolve(); },
+    onSnapshot(cb){ if (k === 'n') B.oyentes.push(cb); return () => {}; } });
+  const refs = { inventarioEquipos: hacer('n', 'doc'), inventarioOficina: hacer('v', 'viejo') };
+  B.collection = () => ({ doc: id => refs[id] });
+  B.runTransaction = async fn => {
+    for (let i = 0; i < 8; i++) {
+      B.intentos++;
+      const leidos = []; let pendiente = null;
+      const res = await fn({ get(r){ leidos.push([r._k, B.ver[r._k]]); return r.get(); }, set(r, d){ if (B.falla) throw B.falla; pendiente = [r, d]; } });
+      await new Promise(r => setImmediate(r));                        // aquí se puede colar otra transacción
+      if (leidos.some(([k, v]) => B.ver[k] !== v)) continue;          // cambió lo que leí: de nuevo
+      if (pendiente) await pendiente[0].set(pendiente[1]);
+      return res;
+    }
+    throw new Error('demasiados reintentos');
+  };
   return B;
 }
 
@@ -145,7 +161,10 @@ function baseFalsa(docInv){
   ok('la página carga la lógica antes que la pantalla', admin.indexOf('logic/inventario-oficina.js') > 0 && admin.indexOf('modules/inventario.js') > admin.indexOf('logic/inventario-oficina.js'));
   ok('salió de Finanzas: ni la pestaña ni su código viejo', !/Inventario de oficina/.test(rep.replace(/\/\/[^\n]*/g, '')) && !/_renderTabInventario|invAgregar|inv-nombre/.test(rep) && /if\(S\.reportesTab === 'inventario'\) S\.reportesTab = 'dashfin';/.test(rep));
   ok('ya nadie guarda la lista completa desde su memoria', !/DB\.saveInventarioOficina\s*=/.test(app) && !/saveInventarioOficina\(/.test(archivos.map(f => src(f)).join('\n')) && !/setItem\('pagasi_inv_oficina'/.test(src('modules/inventario.js') + src('logic/inventario-oficina.js')));
-  ok('las Reglas no cambian: sigue en config/inventarioOficina', /collection\('config'\)\.doc\('inventarioOficina'\)/.test(src('logic/inventario-oficina.js')) && !/inventario/i.test(src('firestore.rules')));
+  const logica = src('logic/inventario-oficina.js');
+  ok('las Reglas no cambian: el documento nuevo y el de antes caen en la misma regla de config', /INV_DOC = 'inventarioEquipos', INV_DOC_VIEJO = 'inventarioOficina'/.test(logica) && !/inventario/i.test(src('firestore.rules')) && /match \/config\/\{id\}/.test(src('firestore.rules')));
+  ok('el documento de antes solo se lee: nunca se escribe', !/_invRefViejo\(\)\.(set|update|delete)|tx\.(set|update|delete)\(refViejo/.test(logica + src('modules/inventario.js')));
+  ok('el arranque ya no baja el inventario ni lo saca de la copia vieja del navegador', !/doc\('inventarioOficina'\)/.test(app) && !/getItem\('pagasi_inv_oficina'/.test(app) && /if\(!Array\.isArray\(S\.inventarioOficina\)\) S\.inventarioOficina = \[\];/.test(app));
 
   // ── 4b. Quién entra ──
   como('Administrador'); ok('el administrador entra', ctx.invPuedeVer() === true && ctx.hasModuleAccess('inventario') === true);
@@ -162,8 +181,11 @@ function baseFalsa(docInv){
   // Dos personas con la pantalla vieja cargan a la vez: quedan las dos cosas
   S.inventarioOficina = [];
   await Promise.all([ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Monitor', cantidad: 1 } }), ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Teclado', cantidad: 1 } })]);
-  ok('dos cargas seguidas desde pantallas viejas: quedan las dos, con códigos distintos', B.doc.items.length === 4 && new Set(B.doc.items.map(x => x.codigo)).size === 4 && B.doc.sec === 4);
-  ok('...y la pantalla queda con la lista de la base', S.inventarioOficina.length === 4);
+  ok('dos cargas A LA VEZ desde pantallas viejas: quedan las dos, con códigos distintos (una de las dos tuvo que repetirse)', B.doc.items.length === 4 && new Set(B.doc.items.map(x => x.codigo)).size === 4 && new Set(B.doc.items.map(x => x.id)).size === 4 && B.doc.sec === 4 && B.intentos >= 4);
+  const cuatro = await Promise.all(['A', 'B', 'C', 'D'].map(n => ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Cosa ' + n, cantidad: 1 } })));
+  ok('...y cuatro a la vez también: nadie pisa a nadie', B.doc.items.length === 8 && new Set(B.doc.items.map(x => x.codigo)).size === 8 && B.doc.sec === 8 && new Set(cuatro.map(r => r.item.codigo)).size === 4);
+  B.doc.items = B.doc.items.slice(0, 4); B.doc.sec = 4;   // (para lo que sigue)
+  ok('...y la pantalla queda con la lista de la base', S.inventarioOficina.length === 8);
   const antes = JSON.stringify(B.doc);
   let fallo = null; try { await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: '' } }); } catch (x) { fallo = x; }
   ok('un cambio que no pasa la revisión no escribe nada', fallo && /Escribe qué es/.test(fallo.message) && JSON.stringify(B.doc) === antes);
@@ -183,6 +205,42 @@ function baseFalsa(docInv){
   B = baseFalsa(null); ctx.db = B; S.inventarioOficina = [];
   await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'El primero', cantidad: 1 } });
   ok('si el documento no existe todavía, el primer artículo lo crea', B.doc.items.length === 1 && B.doc.items[0].codigo === 'INV-001');
+  // La copia vieja del navegador ya no es semilla de nada
+  B = baseFalsa(null); ctx.db = B; S.inventarioOficina = [{ id: 'local_1', nombre: 'Copia vieja del navegador', cantidad: 1 }];
+  await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Uno de verdad', cantidad: 1 } });
+  ok('lo que esta pantalla "recordaba" no se sube a la base como si fuera la lista buena', B.doc.items.length === 1 && B.doc.items[0].nombre === 'Uno de verdad');
+
+  // ── 4c-bis. Lo de antes (el documento que escribía la pestaña de Finanzas) ──
+  const VIEJO = { actualizado: 'x', items: [{ id: 'inv_v2', nombre: 'Segundo viejo', cantidad: 6, valorUnit: 35, creado: '2026-03-12T10:00:00.000Z' }, { id: 'inv_v1', nombre: 'Primer viejo', cantidad: 1, valorUnit: 650, creado: '2026-03-10T10:00:00.000Z', nota: 'cosa' }] };
+  B = baseFalsa(null, JSON.parse(JSON.stringify(VIEJO))); ctx.db = B; S.inventarioOficina = [];
+  ok('con lo de antes sin traer, al abrir hace falta ponerse al día', await ctx.invRevisarAlDia() === true && B.escritos === 0);
+  await ctx.invGuardar({ tipo: 'aldia' });
+  ok('ponerse al día trae lo de antes completo, con código en el orden en que se cargó', B.doc.items.length === 2 && B.doc.items.find(x => x.id === 'inv_v1').codigo === 'INV-001' && B.doc.items.find(x => x.id === 'inv_v1').nota === 'cosa' && B.doc.items.find(x => x.id === 'inv_v2').codigo === 'INV-002' && B.doc.viejos.sort().join() === 'inv_v1,inv_v2' && B.doc.sec === 2);
+  ok('...el documento de antes queda intacto (es el respaldo de cómo estaba)', JSON.stringify(B.viejo) === JSON.stringify(VIEJO) && B.escritosViejo === 0);
+  ok('...y ya no hace falta volver a hacerlo', await ctx.invRevisarAlDia() === false);
+  // Alguien con una pestaña abierta desde antes de publicar sigue usando la pestaña vieja de Finanzas: su código viejo
+  // reescribe SU documento con su lista (sin lo nuevo) más lo que agrega. El inventario nuevo no se entera… hasta ponerse al día.
+  await ctx.invGuardar({ tipo: 'agregar', datos: { nombre: 'Cargado con el módulo nuevo', cantidad: 1, serial: 'N-1' } });
+  await ctx.invGuardar({ tipo: 'borrar', id: 'inv_v2' });
+  B.viejo = { actualizado: 'y', items: VIEJO.items.concat([{ id: 'inv_tarde', nombre: 'Agregado desde una pestaña vieja', cantidad: 2, valorUnit: 10, creado: '2026-11-28T18:00:00.000Z' }]) }; B.ver.v++;
+  ok('una pestaña vieja no puede tocar el inventario nuevo: lo cargado con el módulo sigue ahí', B.doc.items.length === 2 && B.doc.items.some(x => x.serial === 'N-1'));
+  ok('...y lo que esa pestaña agregó se nota al abrir el módulo', await ctx.invRevisarAlDia() === true);
+  await ctx.invGuardar({ tipo: 'aldia' });
+  ok('...y se trae con el código que sigue, sin revivir lo borrado ni cambiar los códigos ya dados', B.doc.items.length === 3 && B.doc.items.find(x => x.id === 'inv_tarde').codigo === 'INV-004' && !B.doc.items.some(x => x.id === 'inv_v2') && B.doc.items.find(x => x.id === 'inv_v1').codigo === 'INV-001' && B.doc.items.find(x => x.serial === 'N-1').codigo === 'INV-003' && await ctx.invRevisarAlDia() === false);
+  ok('sin documento de antes y sin nuevo, no hay nada que poner al día (no se escribe por abrir)', (B = baseFalsa(null, null), ctx.db = B, await ctx.invRevisarAlDia()) === false && B.escritos === 0);
+  ok('traer lo de antes es una función sin sorpresas: lo ya traído no se repite y lo que viene sin id se ignora', (() => { const r1 = I.invTraerViejos({ items: [], sec: 0, viejos: [] }, [{ id: 'a', nombre: 'A', codigo: 'INV-050' }, { nombre: 'sin id' }, null]); const r2 = I.invTraerViejos(r1, [{ id: 'a', nombre: 'A cambiado' }, { id: 'b', nombre: 'B' }]);
+    return r1.items.length === 1 && r1.items[0].codigo === undefined && r1.traidos === 1 && r2.items.length === 2 && r2.items[0].nombre === 'A' && r2.traidos === 1 && r2.viejos.join() === 'a,b'; })());
+
+  // ── 4c-ter. Editar con la ventana abierta un rato ──
+  B = baseFalsa({ sec: 1, viejos: [], items: [{ id: 'inv_e', codigo: 'INV-001', nombre: 'Laptop', categoria: 'Laptop', marca: '', serial: 'S-1', ubicacion: 'Oficina', area: 'Caja', responsable: 'Luis', cantidad: 1, valorUnit: 100, estado: 'Bueno', fecha: '', nota: '' }] }); ctx.db = B;
+  // A abrió la ventana (veía Luis / Bueno). Mientras tanto B lo cambió a María / Para reparar. A solo escribe una nota.
+  const formA = { nombre: 'Laptop', categoria: 'Laptop', marca: '', serial: 'S-1', ubicacion: 'Oficina', area: 'Caja', responsable: 'Luis', cantidad: '1', valorUnit: '100', estado: 'Bueno', fecha: '', nota: 'Tiene un rayón' };
+  await ctx.invGuardar({ tipo: 'editar', id: 'inv_e', datos: { nombre: 'Laptop', cantidad: 1, serial: 'S-1', responsable: 'María', estado: 'Para reparar', categoria: 'Laptop', area: 'Caja', valorUnit: 100 }, cambiados: ['responsable', 'estado'] });
+  await ctx.invGuardar({ tipo: 'editar', id: 'inv_e', datos: formA, cambiados: ['nota'] });
+  ok('guardar una nota no devuelve a como estaba lo que otra persona acaba de cambiar', B.doc.items[0].responsable === 'María' && B.doc.items[0].estado === 'Para reparar' && B.doc.items[0].nota === 'Tiene un rayón' && B.doc.items[0].area === 'Caja');
+  await ctx.invGuardar({ tipo: 'baja', id: 'inv_e', motivo: 'Se vendió', fecha: HOY });
+  fallo = null; try { await ctx.invGuardar({ tipo: 'editar', id: 'inv_e', datos: formA, cambiados: ['nota'] }); } catch (x) { fallo = x; }
+  ok('...y si lo dieron de baja mientras tanto, la edición no se guarda callada: avisa', fallo && /fue dado de baja mientras lo tenías abierto/.test(fallo.message) && B.doc.items[0].nota === 'Tiene un rayón');
 
   // ── 4d. La pantalla ──
   B = baseFalsa({ sec: 3, items: [
@@ -190,7 +248,7 @@ function baseFalsa(docInv){
     { id: "inv_b');alert(1);('", codigo: 'INV-002', nombre: 'Sillas', categoria: 'Silla', ubicacion: 'Oficina', cantidad: 6, valorUnit: 30, estado: 'Bueno', creado: '2026-11-02T10:00:00.000Z' },
     { id: 'inv_c', codigo: 'INV-003', nombre: 'Teléfono', categoria: 'Teléfono / Celular', ubicacion: 'Oficina', cantidad: 1, valorUnit: 140, estado: 'Bueno', creado: '2026-11-03T10:00:00.000Z', baja: { motivo: 'Se perdió', fecha: '2026-11-20', por: 'Ana', nota: '' } }] });
   ctx.db = B; S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); S.page = 'inventario'; S.concesionarios = [];
-  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat=''; _iv.ubicacion=''; _iv.estado=''; _iv.orden='reciente'; window._ivCodigosHecho=false;");
+  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat=''; _iv.ubicacion=''; _iv.estado=''; _iv.orden='reciente'; window._ivAlDiaHecho=true;");
   let h = ctx.PG.inventario();
   ok('la página trae título, botones, resumen, buscador, filtros y la lista', /Inventario de oficina/.test(h) && /onclick="invAbrir\(''\)">＋ Agregar artículo/.test(h) && /invExcel\(\)/.test(h) && /invImprimir\(\)/.test(h) && /invEtiquetas\(''\)/.test(h) && /id="inv-q"/.test(h) && /id="inv-resumen"/.test(h) && /id="inv-selects"/.test(h) && /En uso \(2\)/.test(h) && /Dados de baja \(1\)/.test(h));
   ok('los números de arriba: 2 artículos, 7 unidades, $280, 1 por revisar', /<div class="st-v"[^>]*>2<\/div><div class="st-l">Artículos/.test(h) && />7<\/div><div class="st-l">Unidades/.test(h) && /280,00<\/div><div class="st-l">Valor total/.test(h) && />1<\/div><div class="st-l">Por revisar/.test(h));
@@ -290,13 +348,51 @@ function baseFalsa(docInv){
   dentro('_ivCam.video = {}; _ivCam.stream = __cam;'); els.ov.style.display = 'none'; apagadas = 0; ctx._ivCamTick();
   ok('si la ventana se cerró por otro lado (la X, otra ventana), el lector se apaga solo', apagadas === 1 && dentro('_ivCam.stream') === null);
 
-  // ── 4g. Lo cargado antes de los códigos ──
-  B = baseFalsa({ items: [{ id: 'inv_v1', nombre: 'De antes', cantidad: 1, valorUnit: 5, creado: '2026-02-01T00:00:00.000Z' }] }); ctx.db = B;
-  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); dentro('window._ivCodigosHecho=false;');
-  ctx.PG.inventario(); await vueltas();
-  ok('al abrir el módulo, lo que no tenía código lo recibe (una sola escritura)', B.doc.items[0].codigo === 'INV-001' && B.escritos === 1 && S.inventarioOficina[0].codigo === 'INV-001');
-  ctx.PG.inventario(); await vueltas();
-  ok('...y con todo ya codificado no vuelve a escribir', B.escritos === 1);
+  // ── 4g. Al abrir el módulo ──
+  B = baseFalsa(null, { items: [{ id: 'inv_v1', nombre: 'De antes', cantidad: 1, valorUnit: 5, creado: '2026-02-01T00:00:00.000Z' }] }); ctx.db = B;
+  S.inventarioOficina = []; S.page = 'inventario'; dentro('window._ivAlDiaHecho=false; _invEscucha.listo=false; _invEscucha.activa=false; _invEscucha.error="";');
+  let hAbrir = ctx.PG.inventario();
+  ok('mientras llega la primera lectura dice «Cargando», no «no hay nada»', /Cargando el inventario/.test(hAbrir) && !/Todavía no hay nada cargado/.test(hAbrir));
+  await vueltas(60);
+  ok('al abrir el módulo se trae lo de antes y recibe su código (una sola escritura)', B.doc && B.doc.items[0].codigo === 'INV-001' && B.escritos === 1 && S.inventarioOficina[0].codigo === 'INV-001' && B.escritosViejo === 0);
+  dentro('window._ivAlDiaHecho=false;'); ctx.PG.inventario(); await vueltas(60);
+  ok('...y con todo al día, abrirlo otra vez no escribe nada', B.escritos === 1);
+  B.falla = Object.assign(new Error('offline'), { code: 'unavailable' }); dentro('window._ivAlDiaHecho=false;'); ctx.PG.inventario(); await vueltas(60);
+  ok('...si esa revisión falla (sin internet), se vuelve a intentar la próxima vez', dentro('window._ivAlDiaHecho') === false); B.falla = null;
+
+  // ── 4h. La ventana de editar manda solo lo que se tocó, y un guardado lento no toca ventanas ajenas ──
+  B = baseFalsa({ sec: 2, viejos: [], items: [{ id: 'inv_a', codigo: 'INV-001', nombre: 'Laptop', categoria: 'Laptop', marca: 'M1', serial: 'S-1', ubicacion: 'Oficina', area: 'Caja', responsable: 'Luis', cantidad: 1, valorUnit: 100, estado: 'Bueno', fecha: '', nota: '', creado: '2026-11-29T00:30:00.000Z', creadoPor: 'Ana' }] }); ctx.db = B;
+  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); dentro('window._ivAlDiaHecho=true; _iv.pegajoso=null; _iv.q=""; _iv.vista="uso";');
+  const CASILLAS = { nombre: 'iv_nombre', categoria: 'iv_cat', marca: 'iv_marca', serial: 'iv_serial', cantidad: 'iv_cant', ubicacion: 'iv_ubic', area: 'iv_area', responsable: 'iv_resp', estado: 'iv_estado', valorUnit: 'iv_valor', fecha: 'iv_fecha', nota: 'iv_nota' };
+  const poner = d => { Object.keys(CASILLAS).forEach(k => { els[CASILLAS[k]] = elemento(); els[CASILLAS[k]].value = d[k] == null ? '' : String(d[k]); }); };
+  const comoEsta = () => Object.assign({}, B.doc.items[0]);
+  // Abrir la ventana de verdad necesita un DOM que entienda innerHTML; aquí se ponen las casillas a mano como las dejaría
+  poner(comoEsta()); ctx.invAbrir('inv_a'); poner(comoEsta()); dentro('_iv.antes = _ivLeerForm();');
+  const marcaDe = () => (/id="iv_ventana" value="(\d+)"/.exec(els.mbd.innerHTML) || [])[1];
+  els.iv_ventana = elemento(); els.iv_ventana.value = marcaDe(); els.ov.style.display = 'flex';
+  avisos.length = 0; cerradas = 0; const escritosAntes = B.escritos;
+  ok('guardar sin haber cambiado nada no escribe en la base', ctx.invGuardarForm('inv_a', false) === false && /^info:No cambiaste nada/.test(avisos[0]) && B.escritos === escritosAntes && cerradas === 1);
+  // Otra persona le cambia el responsable; esta ventana (abierta antes) solo cambia la nota
+  await ctx.invGuardar({ tipo: 'editar', id: 'inv_a', datos: Object.assign(comoEsta(), { responsable: 'María' }), cambiados: ['responsable'] });
+  els.iv_nota.value = 'Con cargador'; avisos.length = 0; cerradas = 0;
+  await ctx.invGuardarForm('inv_a', false); await vueltas();
+  ok('la ventana manda solo lo que se tocó: queda la nota nueva Y el responsable que puso la otra persona', B.doc.items[0].nota === 'Con cargador' && B.doc.items[0].responsable === 'María' && /^success:INV-001 · Cambios guardados/.test(avisos[0]) && cerradas === 1);
+  ok('editar no deja «pegado» el responsable para el próximo artículo nuevo', dentro('_iv.pegajoso') === null);
+  ok('«Lo cargó … el» sale con el día de aquí, no con el de la hora universal', I.invDiaLocal('2026-11-29T00:30:00.000Z') === (d => d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2))(new Date('2026-11-29T00:30:00.000Z')) && I.invDiaLocal('2026-03-10') === '2026-03-10' && I.invDiaLocal('') === '' && I.invDiaLocal('basura') === '' && /_ivFecha\(iso\)\{ var m = [^;]*invDiaLocal\(iso\)/.test(src('modules/inventario.js')) && /invDiaLocal\(x\.creado\)\];/.test(logica));
+  // Guardado lento: la persona cerró la ventana y abrió otra cosa antes de que la base contestara
+  poner(Object.assign(comoEsta(), { nota: 'Otra nota' })); dentro('_iv.antes = Object.assign(_ivLeerForm(), { nota: "Con cargador" });');
+  els.iv_ventana = elemento(); els.iv_ventana.value = marcaDe(); avisos.length = 0; cerradas = 0;
+  const lento = ctx.invGuardarForm('inv_a', false); els.iv_ventana.value = 'otra-ventana'; await lento; await vueltas();
+  ok('si al terminar un guardado lento la ventana a la vista ya es otra, no se la cierra a nadie', B.doc.items[0].nota === 'Otra nota' && cerradas === 0 && /^success:/.test(avisos[0]));
+
+  // ── 4i. Seriales de relleno, seriales con forma de código, plural, blanco de las barras ──
+  const conRelleno = ap({ items: [], sec: 0 }, { tipo: 'agregar', datos: { nombre: 'Silla', cantidad: 4, serial: 'N/A' } });
+  ok('«N/A», «S/N», «no tiene»… no son un serial: se guarda vacío, deja poner cantidad y no choca con otro', conRelleno.item.serial === '' && conRelleno.item.cantidad === 4 && ['n/a', 'S/N', 'SN', 'No tiene', 'sin serial', '---', 'XXX', '000', 'no aplica'].every(x => !ap({ items: conRelleno.items, sec: 1 }, { tipo: 'agregar', datos: { nombre: 'Mesa', cantidad: 1, serial: x } }).error) && I.invSerialDeRelleno('ABC-123') === false && I.invSerialDeRelleno('SN-4455') === false);
+  ok('un serial con forma de código (INV123456) se sigue encontrando en el buscador', ids(I.invFiltrar([{ id: 'z', codigo: 'INV-001', nombre: 'Cosa', serial: 'INV123456', cantidad: 1 }, { id: 'y', codigo: 'INV-002', nombre: 'Otra', cantidad: 1 }], { vista: 'uso', q: 'INV123456' })) === 'z' && ids(I.invFiltrar([{ id: 'z', codigo: 'INV-001', nombre: 'Cosa', serial: 'INV-2020', cantidad: 1 }, { id: 'w', codigo: 'INV-2020', nombre: 'La del código', cantidad: 1 }], { vista: 'uso', q: 'inv-2020' })) === 'zw');
+  S.inventarioOficina = [{ id: 'u', codigo: 'INV-001', nombre: 'Único', cantidad: 1, valorUnit: 5 }]; dentro('_iv.q=""; _iv.vista="uso"; _iv.cat=""; _iv.ubicacion=""; _iv.estado="";'); abiertas.length = 0;
+  const impresas = []; ctx._abrirVentanaImpresion = (t, h) => { impresas.push(h); }; ctx.invImprimir();
+  ok('la lista impresa de un solo artículo dice «1 artículo · 1 unidad»', impresas.length === 1 && /· 1 artículo · 1 unidad ·/.test(impresas[0]) && !/1 artículos|1 unidades/.test(impresas[0]));
+  ok('a cada lado de las barras queda blanco de sobra para un lector de mano (más de 10 barras angostas), en los tres tamaños', Object.keys(I.INV_ETQ_TAM).every(k => { const t = I.INV_ETQ_TAM[k], ancho = I.INV_ETQ_HOJA.ancho / t.cols, barras = ancho - 2 * t.pad - 2 * t.quieta, angosta = barras * 2 / I.invCode39('INV-001').reduce((a, b) => a + b, 0); return t.pad + t.quieta >= 10 * angosta && angosta >= 0.3; }) && /\.bar\{margin-top:auto;padding:0 2\.2mm\}/.test(I.invEtiquetasDoc([{ codigo: 'INV-001', nombre: 'X' }], 'mediana', 'P')));
 
   console.log(`\n${pass} OK · ${fail} FALLA`);
   process.exit(fail ? 1 : 0);

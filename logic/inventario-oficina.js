@@ -9,11 +9,16 @@
 //  · Cada artículo lleva su código (INV-001…), serial, marca y modelo, área y responsable.
 //  · Un equipo que se daña, se vende o se pierde no se borra: se da de baja y queda el registro.
 //
-// Sigue viviendo en config/inventarioOficina ({ items:[…], sec, actualizado }), el mismo documento de
-// siempre: no cambia ninguna Regla y lo que ya estaba cargado se sigue viendo igual. La pantalla está en
-// modules/inventario.js. Lo de aquí no toca el DOM (salvo invGuardar/invSuscribir, que hablan con la base).
+// Vive en config/inventarioEquipos ({ items:[…], sec, viejos, actualizado }). El documento de antes,
+// config/inventarioOficina, NO se vuelve a escribir: una pestaña abierta desde antes de publicar sigue con
+// el código viejo (el que escribe la lista completa) y, si compartieran documento, borraría lo cargado con
+// el módulo nuevo (revisión del 28-nov-2026). Lo que había allí se trae una vez, y lo que alguien agregue
+// después desde una pestaña vieja se trae también al abrir el módulo («viejos» guarda qué ya se trajo).
+// Las dos direcciones caen en la misma Regla (match /config/{id} → interno): no cambia ninguna Regla.
+// La pantalla está en modules/inventario.js. Lo de aquí no toca el DOM (salvo invGuardar/invSuscribir).
 
 var INV_CATS = ['Computadora', 'Laptop', 'Monitor', 'Impresora', 'Teléfono / Celular', 'Tablet', 'Silla', 'Escritorio', 'Mueble / Mobiliario', 'Aire acondicionado', 'Cámara / Seguridad', 'Router / Red', 'UPS / Batería', 'Herramienta', 'Vehículo', 'Otro'];
+var INV_CAMPOS = ['nombre', 'categoria', 'marca', 'serial', 'ubicacion', 'area', 'responsable', 'cantidad', 'valorUnit', 'estado', 'fecha', 'nota'];   // lo que se llena en la ventana
 var INV_ESTADOS = ['Nuevo', 'Bueno', 'Regular', 'Para reparar', 'Dañado'];
 var INV_MOTIVOS_BAJA = ['Se dañó y no tiene arreglo', 'Se vendió', 'Se regaló o se donó', 'Se perdió', 'Lo robaron', 'Se devolvió al proveedor', 'Otro'];
 var INV_ORDENES = [['reciente', 'Lo último cargado'], ['codigo', 'Por código'], ['nombre', 'Por nombre'], ['valor', 'Mayor valor'], ['ubicacion', 'Por ubicación']];
@@ -30,6 +35,15 @@ function invEnUso(x){ return !!x && !x.baja; }
 function invCodigo(n){ n = parseInt(n, 10) || 0; return 'INV-' + (n < 1000 ? ('000' + n).slice(-3) : String(n)); }
 function invNumDeCodigo(c){ var m = /^INV-(\d+)$/.exec(String(c || '')); return m ? parseInt(m[1], 10) : 0; }
 function invSerialKey(s){ return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+// Lo que la gente escribe cuando el equipo no tiene serial: no es un serial (y no choca con el de otro)
+function invSerialDeRelleno(s){ var k = invSerialKey(s); return !k || /^(NA|SN|NO|SIN|NOTIENE|NOTRAE|NOAPLICA|NOSEVE|NOSELEE|NOLEGIBLE|ILEGIBLE|BORRADO|NINGUNO|SINSERIAL|SINSERIE|SINNUMERO|X+|0+)$/.test(k); }
+// El día, en la hora de quien mira (las marcas de tiempo se guardan en hora universal: a las 8:30 pm de Caracas ya es "mañana")
+function invDiaLocal(iso){
+  var t = String(iso || ''); if(!t) return '';
+  if(/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  var d = new Date(t); if(isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+}
 
 // Los artículos cargados antes de este cambio no traían código: se les pone en orden de carga la primera
 // vez que alguien guarda algo. Devuelve el contador ya avanzado.
@@ -43,6 +57,30 @@ function invAsignarCodigos(items, sec){
   return mayor;
 }
 
+// Trae del documento de antes lo que todavía no se ha traído (la primera vez, todo; después, lo que alguien
+// haya agregado desde una pestaña vieja). Lo que ya se trajo no se vuelve a traer aunque aquí se haya borrado
+// o cambiado: de lo viejo solo interesa lo NUEVO. Devuelve { items, sec, viejos, traidos }.
+function invTraerViejos(estado, itemsViejos){
+  var items = (Array.isArray(estado && estado.items) ? estado.items : []).slice(), viejos = (Array.isArray(estado && estado.viejos) ? estado.viejos : []).slice();
+  var visto = {}, traidos = 0;
+  viejos.forEach(function(id){ visto[id] = 1; });
+  items.forEach(function(x){ if(x && x.id) visto[x.id] = 1; });
+  (Array.isArray(itemsViejos) ? itemsViejos : []).forEach(function(x){
+    if(!x || typeof x !== 'object' || !x.id || visto[x.id]) return;
+    var c = Object.assign({}, x); delete c.codigo;      // su código se lo pone este inventario, al final de la cuenta
+    items.push(c); viejos.push(x.id); visto[x.id] = 1; traidos++;
+  });
+  // lo que ya estaba aquí y también está en lo viejo queda anotado como traído
+  (Array.isArray(itemsViejos) ? itemsViejos : []).forEach(function(x){ if(x && x.id && viejos.indexOf(x.id) < 0) viejos.push(x.id); });
+  return { items: items, sec: (estado && estado.sec) || 0, viejos: viejos, traidos: traidos };
+}
+// ¿Hay algo que poner al día? (para no escribir en la base cada vez que alguien abre el módulo)
+function invFaltaAlDia(docNuevo, itemsViejos){
+  var items = (docNuevo && Array.isArray(docNuevo.items)) ? docNuevo.items : [], viejos = (docNuevo && Array.isArray(docNuevo.viejos)) ? docNuevo.viejos : [];
+  if(items.some(function(x){ return x && !invNumDeCodigo(x.codigo); })) return true;
+  return (Array.isArray(itemsViejos) ? itemsViejos : []).some(function(x){ return x && x.id && viejos.indexOf(x.id) < 0 && !items.some(function(y){ return y && y.id === x.id; }); });
+}
+
 // Lo que viene del formulario, limpio. Devuelve { datos } o { error } con un mensaje para la persona.
 function invLimpiar(d, hoyISO){
   d = d || {};
@@ -54,6 +92,7 @@ function invLimpiar(d, hoyISO){
   var valor = d.valorUnit === '' || d.valorUnit == null ? 0 : parseFloat(String(d.valorUnit).replace(',', '.'));
   if(!isFinite(valor) || valor < 0) return { error: 'El valor no es un número válido.' };
   var serial = invTexto(d.serial, 60).toUpperCase();
+  if(invSerialDeRelleno(serial)) serial = '';
   if(serial && cant > 1) return { error: 'Un serial es de un solo equipo: pon cantidad 1, o deja el serial vacío.' };
   var fecha = invTexto(d.fecha, 10);
   if(fecha && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return { error: 'La fecha de compra no es válida.' };
@@ -75,7 +114,7 @@ function invLimpiar(d, hoyISO){
 }
 
 // Aplica UN cambio sobre la lista (función pura: la usan la transacción y las pruebas).
-// cambio: { tipo:'agregar', datos } | { tipo:'editar', id, datos } | { tipo:'baja', id, motivo, fecha, nota }
+// cambio: { tipo:'agregar', datos } | { tipo:'editar', id, datos, cambiados:[campos] } | { tipo:'baja', id, motivo, fecha, nota }
 //         | { tipo:'restaurar', id } | { tipo:'borrar', id }
 // Devuelve { items, sec, item } o { error }.
 function invAplicar(estado, cambio, quien, ahora, hoyISO){
@@ -84,13 +123,26 @@ function invAplicar(estado, cambio, quien, ahora, hoyISO){
   cambio = cambio || {};
   var buscar = function(id){ for(var i = 0; i < items.length; i++) if(items[i].id === id) return items[i]; return null; };
   var serialRepetido = function(serial, salvoId){
-    var k = invSerialKey(serial); if(!k) return null;
+    var k = invSerialKey(serial); if(!k || invSerialDeRelleno(serial)) return null;
     for(var i = 0; i < items.length; i++){ if(items[i].id !== salvoId && invEnUso(items[i]) && invSerialKey(items[i].serial) === k) return items[i]; }
     return null;
   };
   var item = null;
   if(cambio.tipo === 'agregar' || cambio.tipo === 'editar'){
-    var l = invLimpiar(cambio.datos, hoyISO);
+    var datosEd = cambio.datos || {};
+    if(cambio.tipo === 'editar'){
+      item = buscar(cambio.id);
+      if(!item) return { error: 'Ese artículo ya no está en el inventario (otra persona lo borró). Cierra y vuelve a mirar la lista.' };
+      if(item.baja) return { error: 'Ese artículo fue dado de baja mientras lo tenías abierto. Cierra y míralo en «Dados de baja».' };
+      // La ventana pudo estar abierta un rato: de lo que trae, solo vale lo que la persona cambió. El resto se
+      // toma de la base, para no devolver a como estaba lo que otra persona acaba de corregir.
+      if(Array.isArray(cambio.cambiados)){
+        var mezcla = {};
+        INV_CAMPOS.forEach(function(k){ mezcla[k] = cambio.cambiados.indexOf(k) > -1 ? datosEd[k] : item[k]; });
+        datosEd = mezcla;
+      }
+    }
+    var l = invLimpiar(datosEd, hoyISO);
     if(l.error) return { error: l.error };
     var rep = serialRepetido(l.datos.serial, cambio.tipo === 'editar' ? cambio.id : '');
     if(rep) return { error: 'Ese serial ya está cargado: ' + (rep.codigo || '') + ' · ' + (rep.nombre || '') + '.' };
@@ -99,8 +151,6 @@ function invAplicar(estado, cambio, quien, ahora, hoyISO){
       item = Object.assign({ id: 'inv_' + String(ahora || '').replace(/\D/g, '').slice(0, 17) + '_' + sec, codigo: invCodigo(sec) }, l.datos, { creado: ahora, creadoPor: quien || '' });
       items.push(item);
     } else {
-      item = buscar(cambio.id);
-      if(!item) return { error: 'Ese artículo ya no está en el inventario (otra persona lo borró). Cierra y vuelve a mirar la lista.' };
       Object.assign(item, l.datos, { editado: ahora, editadoPor: quien || '' });
     }
   } else if(cambio.tipo === 'baja'){
@@ -118,7 +168,7 @@ function invAplicar(estado, cambio, quien, ahora, hoyISO){
     if(rep2) return { error: 'No se puede volver a poner en uso: su serial ahora lo tiene ' + (rep2.codigo || '') + ' · ' + (rep2.nombre || '') + '.' };
     delete item.baja;
     Object.assign(item, { editado: ahora, editadoPor: quien || '' });
-  } else if(cambio.tipo === 'codigos'){
+  } else if(cambio.tipo === 'aldia'){
     item = null;   // nada más: arriba ya se le puso código a lo que no tenía
   } else if(cambio.tipo === 'borrar'){
     item = buscar(cambio.id);
@@ -154,14 +204,14 @@ function invFiltrar(items, f){
   f = f || {};
   var palabras = invPlano(f.q).split(/\s+/).filter(Boolean);
   // «INV-012», «inv012» o «INV'012» (así lo escribe un lector con el teclado en español): ese artículo y no INV-0120
-  var mCod = /^inv[^a-z0-9]?(\d{3,})$/.exec(invPlano(f.q).trim()), numBuscado = mCod ? parseInt(mCod[1], 10) : 0;
+  var mCod = /^inv[^a-z0-9]?(\d{3,})$/.exec(invPlano(f.q).trim()), numBuscado = mCod ? parseInt(mCod[1], 10) : 0, serialBuscado = mCod ? invSerialKey(f.q) : '';
   return (items || []).filter(function(x){
     if(!x) return false;
     if((f.vista === 'bajas') === invEnUso(x)) return false;
     if(f.cat && (x.categoria || 'Otro') !== f.cat) return false;
     if(f.ubicacion && (x.ubicacion || 'Oficina') !== f.ubicacion) return false;
     if(f.estado && (x.estado || '') !== f.estado) return false;
-    if(numBuscado) return invNumDeCodigo(x.codigo) === numBuscado;
+    if(numBuscado) return invNumDeCodigo(x.codigo) === numBuscado || (serialBuscado && invSerialKey(x.serial).indexOf(serialBuscado) > -1);
     if(!palabras.length) return true;
     var donde = invPlano([x.codigo, x.nombre, x.categoria, x.marca, x.serial, x.ubicacion, x.area, x.responsable, x.nota, x.baja && x.baja.motivo].join(' '));
     var sinGuion = donde.replace(/[^a-z0-9 ]/g, '');
@@ -198,16 +248,18 @@ function invSugerencias(items, campo){
 // Las filas del Excel: todo lo que se sabe de cada artículo, no solo lo que cabe en pantalla
 var INV_EXCEL_COLS = ['Código', 'Artículo', 'Categoría', 'Marca y modelo', 'Serial', 'Ubicación', 'Área o puesto', 'Responsable', 'Cantidad', 'Valor unitario ($)', 'Valor total ($)', 'Estado', 'Fecha de compra', 'Nota', 'Cargado por', 'Cargado el'];
 function invFilaExcel(x){
-  return [x.codigo || '', x.nombre || '', x.categoria || 'Otro', x.marca || '', x.serial || '', x.ubicacion || '', x.area || '', x.responsable || '', invCant(x), parseFloat(x.valorUnit) || 0, invValor(x), x.estado || '', x.fecha || '', x.nota || '', x.creadoPor || '', String(x.creado || '').slice(0, 10)];
+  return [x.codigo || '', x.nombre || '', x.categoria || 'Otro', x.marca || '', x.serial || '', x.ubicacion || '', x.area || '', x.responsable || '', invCant(x), parseFloat(x.valorUnit) || 0, invValor(x), x.estado || '', x.fecha || '', x.nota || '', x.creadoPor || '', invDiaLocal(x.creado)];
 }
 
 // ── Etiquetas para pegar en cada equipo (28-nov-2026, Adam: "créale unas etiquetas para luego poder imprimirlas") ──
 // Hoja carta con margen de 9 mm; cada etiqueta lleva el nombre de la empresa, el código en grande, qué es,
 // su serial y el código de barras (Code 39) del código, por si algún día se quiere pasar un lector.
 var INV_ETQ_TAM = {
-  mediana: { nombre: 'Medianas (24 por hoja)', cols: 3, filas: 8, pad: 2.4, emp: 5.4, cod: 15, nom: 7.6, det: 5.8, barra: 7.5, lineas: 2 },
-  grande: { nombre: 'Grandes (10 por hoja)', cols: 2, filas: 5, pad: 4, emp: 7.5, cod: 25, nom: 11.5, det: 8.5, barra: 13, lineas: 2 },
-  pequena: { nombre: 'Pequeñas (40 por hoja)', cols: 4, filas: 10, pad: 1.8, emp: 4.4, cod: 11, nom: 6, det: 0, barra: 6, lineas: 1 }
+  // «quieta» es el blanco a cada lado de las barras, además del borde de la etiqueta: entre los dos suman más de
+  // 10 barras angostas, que es lo que pide un lector de mano para saber dónde empieza el código (revisión del 28-nov).
+  mediana: { nombre: 'Medianas (24 por hoja)', cols: 3, filas: 8, pad: 2.4, emp: 5.4, cod: 15, nom: 7.6, det: 5.8, barra: 7.5, lineas: 2, quieta: 2.2 },
+  grande: { nombre: 'Grandes (10 por hoja)', cols: 2, filas: 5, pad: 4, emp: 7.5, cod: 25, nom: 11.5, det: 8.5, barra: 13, lineas: 2, quieta: 3 },
+  pequena: { nombre: 'Pequeñas (40 por hoja)', cols: 4, filas: 10, pad: 1.8, emp: 4.4, cod: 11, nom: 6, det: 0, barra: 6, lineas: 1, quieta: 1.7 }
 };
 var INV_ETQ_HOJA = { ancho: 197.9, alto: 261, margen: 9 };   // carta: 215,9 × 279,4 mm
 var INV_ETQ_TOPE = 200;                                      // de una misma fila (500 sillas no son 500 etiquetas por descuido)
@@ -269,7 +321,7 @@ function invEtiquetasDoc(etiquetas, tam, empresa){
     + '.cod{font-size:' + t.cod + 'pt;font-weight:900;line-height:1.05;letter-spacing:.01em;margin-top:.6mm;white-space:nowrap}'
     + '.nom{font-size:' + t.nom + 'pt;font-weight:700;line-height:1.15;margin-top:.5mm;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:' + t.lineas + ';overflow:hidden;overflow-wrap:anywhere}'
     + '.det{font-size:' + t.det + 'pt;line-height:1.15;margin-top:.4mm;color:#222;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
-    + '.bar{margin-top:auto;padding:0 1.5mm}'
+    + '.bar{margin-top:auto;padding:0 ' + t.quieta + 'mm}'
     + '@media print{body{background:#fff}.barra{display:none!important}.hoja{margin:0;box-shadow:none;break-after:page;page-break-after:always}.hoja:last-child{break-after:auto;page-break-after:auto}}';
   return '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Etiquetas del inventario</title><style>' + css + '</style></head><body>'
     + '<div class="barra"><button onclick="window.print()">Imprimir</button><span><b>' + etiquetas.length + ' etiqueta' + (etiquetas.length === 1 ? '' : 's') + '</b> en ' + hojas.length + ' hoja' + (hojas.length === 1 ? '' : 's') + ' tamaño carta. Al imprimir, deja la escala en 100 % (sin «ajustar a la página»). La línea punteada es para recortar.</span></div>'
@@ -358,27 +410,34 @@ function invQuien(){ return (typeof S !== 'undefined' && S.currentUser && (S.cur
 function invHoy(){ return (typeof hoyLocalISO === 'function') ? hoyLocalISO() : new Date().toISOString().slice(0, 10); }
 
 // ── La base ──────────────────────────────────────────────────────────────────
-function _invRef(){ return db.collection('config').doc('inventarioOficina'); }
+var INV_DOC = 'inventarioEquipos', INV_DOC_VIEJO = 'inventarioOficina';
+function _invRef(){ return db.collection('config').doc(INV_DOC); }
+function _invRefViejo(){ return db.collection('config').doc(INV_DOC_VIEJO); }
 // Guarda UN cambio. Lee el documento dentro de una transacción y aplica el cambio sobre lo que hay en la
 // base (no sobre lo que este navegador recuerda), así nadie le pisa lo cargado a otro. Resuelve con
 // { item, items } cuando la base YA guardó; rechaza con un Error cuyo mensaje se le puede mostrar a la persona.
+// El documento viejo se lee (nunca se escribe) cuando el nuevo todavía no existe o cuando el cambio es «aldia».
 function invGuardar(cambio){
   if(typeof db === 'undefined' || !db) return Promise.reject(new Error('No hay conexión con la base. Recarga la página.'));
   if(!invPuedeVer()) return Promise.reject(new Error('No tienes el permiso del inventario de oficina.'));
   if(cambio && cambio.tipo === 'borrar' && !(typeof isAdminUser === 'function' && isAdminUser())) return Promise.reject(new Error('Solo un administrador borra del todo. Lo normal es «Dar de baja».'));
-  var ref = _invRef(), quien = invQuien(), ahora = new Date().toISOString(), hoy = invHoy();
-  // Si el documento todavía no existe (compañía nueva), se parte de lo que esta pantalla tenga cargado
-  var semilla = (typeof S !== 'undefined' && Array.isArray(S.inventarioOficina)) ? S.inventarioOficina : [];
+  var ref = _invRef(), refViejo = _invRefViejo(), quien = invQuien(), ahora = new Date().toISOString(), hoy = invHoy();
   return db.runTransaction(function(tx){
     return tx.get(ref).then(function(d){
       var base = (d && d.exists) ? (d.data() || {}) : null;
-      var r = invAplicar(base ? { items: base.items, sec: base.sec } : { items: semilla, sec: 0 }, cambio, quien, ahora, hoy);
-      if(r.error){ var e = new Error(r.error); e.invAviso = true; throw e; }
-      tx.set(ref, { items: r.items, sec: r.sec, actualizado: ahora, actualizadoPor: quien });
-      return r;
+      var leerViejo = !base || (cambio && cambio.tipo === 'aldia');
+      return (leerViejo ? tx.get(refViejo) : Promise.resolve(null)).then(function(dv){
+        var est = { items: base ? base.items : [], sec: base ? base.sec : 0, viejos: base ? base.viejos : [] };
+        if(dv) est = invTraerViejos(est, (dv.exists && Array.isArray((dv.data() || {}).items)) ? dv.data().items : []);
+        var r = invAplicar(est, cambio, quien, ahora, hoy);
+        if(r.error){ var e = new Error(r.error); e.invAviso = true; throw e; }
+        tx.set(ref, { items: r.items, sec: r.sec, viejos: Array.isArray(est.viejos) ? est.viejos : [], actualizado: ahora, actualizadoPor: quien });
+        return r;
+      });
     });
   }).then(function(r){
     if(typeof S !== 'undefined'){ S.inventarioOficina = r.items; }
+    _invEscucha.listo = true;
     return r;
   }, function(e){
     if(e && e.invAviso) throw e;
@@ -388,15 +447,23 @@ function invGuardar(cambio){
     throw new Error(msg);
   });
 }
+// Al abrir el módulo: ¿hay algo en el documento viejo sin traer, o artículos sin código? Lee los dos documentos
+// (sin escribir) y resuelve con true si hace falta el cambio «aldia».
+function invRevisarAlDia(){
+  return Promise.all([_invRef().get(), _invRefViejo().get()]).then(function(r){
+    var nuevo = (r[0] && r[0].exists) ? (r[0].data() || {}) : null, viejo = (r[1] && r[1].exists && Array.isArray((r[1].data() || {}).items)) ? r[1].data().items : [];
+    return invFaltaAlDia(nuevo, viejo);
+  });
+}
 // Mientras la pantalla está abierta se escucha el documento: lo que carga otra persona aparece solo.
-var _invEscucha = { activa: false, error: '' };
+var _invEscucha = { activa: false, error: '', listo: false };
 function invSuscribir(alCambiar){
   if(_invEscucha.activa || typeof db === 'undefined' || !db) return;
   _invEscucha.activa = true;
   try {
     _invRef().onSnapshot(function(d){
       if(d && d.exists && Array.isArray((d.data() || {}).items)) S.inventarioOficina = d.data().items;
-      _invEscucha.error = '';
+      _invEscucha.error = ''; _invEscucha.listo = true;
       if(typeof alCambiar === 'function') alCambiar();
     }, function(e){
       _invEscucha.activa = false;
@@ -411,6 +478,7 @@ if(typeof module !== 'undefined' && module.exports){
     invEsc: invEsc, invTexto: invTexto, invPlano: invPlano, invCant: invCant, invValor: invValor, invEnUso: invEnUso, invCodigo: invCodigo, invNumDeCodigo: invNumDeCodigo, invSerialKey: invSerialKey,
     invAsignarCodigos: invAsignarCodigos, invLimpiar: invLimpiar, invAplicar: invAplicar, invResumen: invResumen, invFiltrar: invFiltrar, invOrdenar: invOrdenar,
     invUbicaciones: invUbicaciones, invSugerencias: invSugerencias, invFilaExcel: invFilaExcel,
+    INV_CAMPOS: INV_CAMPOS, invSerialDeRelleno: invSerialDeRelleno, invDiaLocal: invDiaLocal, invTraerViejos: invTraerViejos, invFaltaAlDia: invFaltaAlDia,
     INV_ETQ_TAM: INV_ETQ_TAM, INV_ETQ_HOJA: INV_ETQ_HOJA, INV_ETQ_TOPE: INV_ETQ_TOPE, invCode39: invCode39, invBarrasSvg: invBarrasSvg, invEtiquetasDe: invEtiquetasDe, invEtiquetasHojas: invEtiquetasHojas, invEtiquetasDoc: invEtiquetasDoc,
     inv39Patron: inv39Patron, inv39Tabla: inv39Tabla, invRachas: invRachas, invLeerRachas: invLeerRachas, invLeerFila: invLeerFila, invCodigoLeido: invCodigoLeido };
 }
