@@ -276,6 +276,118 @@ function invImprimir(){
   _abrirVentanaImpresion('Inventario de oficina', html, { horizontal: true });
 }
 
+// ── Escanear una etiqueta con la cámara (28-nov-2026, Adam: "agrégale el botón de escanear") ──
+// Abre la cámara de atrás del teléfono (o la de la computadora) y lee el código de barras de la etiqueta. Usa el
+// lector del navegador cuando lo trae (Chrome en Android) y, siempre, el lector propio de logic/inventario-oficina.js
+// (así también sirve en iPhone). La cámara se apaga al leer, al cerrar la ventana o al salir de ella como sea.
+var _IV_ICONO_ESCANEAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 8v8"/><path d="M10.5 8v8"/><path d="M14 8v8"/><path d="M17 8v8"/></svg>';
+var _ivCam = { stream: null, reloj: null, video: null, lienzo: null, nativo: null, ocupado: false, ultimo: '', veces: 0, desde: 0, turno: 0 };
+function invEscanear(){
+  if(typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast('Este navegador no deja usar la cámara aquí. Escribe el código en el buscador.', 'error'); return; }
+  invEscanearApagar();
+  setMicon('detalle');
+  $('mtt').textContent = 'Escanear etiqueta';
+  $('msb').textContent = 'Apunta la cámara al código de barras';
+  $('modal-box').className = 'modal';
+  $('mbd').innerHTML = '<div class="inv-cam"><video id="iv_video" playsinline muted autoplay></video><div class="inv-cam-linea"></div></div>'
+    + '<div class="inv-cam-msg" id="iv_cam_msg">Abriendo la cámara…</div>';
+  S.saveFn = null;
+  $('mft').innerHTML = '<button class="btn btn-g" onclick="invEscanearCerrar()">Cerrar</button>';
+  $('ov').style.display = 'flex';
+  var turno = ++_ivCam.turno;
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }).then(function(stream){
+    var video = $('iv_video');
+    // Cerraron la ventana (o abrieron otra) mientras el teléfono pedía el permiso: la cámara no se queda prendida
+    if(turno !== _ivCam.turno || !video || $('ov').style.display === 'none'){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+    _ivCam.stream = stream; _ivCam.video = video; _ivCam.ultimo = ''; _ivCam.veces = 0; _ivCam.desde = Date.now(); _ivCam.ocupado = false;
+    video.srcObject = stream;
+    var p = video.play(); if(p && p.catch) p.catch(function(){});
+    var msg = $('iv_cam_msg'); if(msg) msg.textContent = 'Pon la línea roja sobre las barras, de lado a lado.';
+    _ivCam.nativo = null;
+    try {
+      if(typeof BarcodeDetector !== 'undefined' && BarcodeDetector.getSupportedFormats){
+        BarcodeDetector.getSupportedFormats().then(function(f){ if(turno === _ivCam.turno && f.indexOf('code_39') > -1) _ivCam.nativo = new BarcodeDetector({ formats: ['code_39'] }); }, function(){});
+      }
+    } catch(e){}
+    _ivCam.reloj = setInterval(_ivCamTick, 130);
+  }, function(e){
+    if(turno !== _ivCam.turno) return;
+    var n = (e && e.name) || '';
+    var texto = (n === 'NotAllowedError' || n === 'SecurityError') ? 'No hay permiso para usar la cámara. Dáselo a esta página en los ajustes del navegador y vuelve a tocar «Escanear».'
+      : (n === 'NotFoundError' || n === 'OverconstrainedError') ? 'Este equipo no tiene una cámara que se pueda usar.'
+      : (n === 'NotReadableError') ? 'Otra aplicación está usando la cámara. Ciérrala y vuelve a intentar.'
+      : 'No se pudo abrir la cámara.';
+    var msg = $('iv_cam_msg'); if(msg){ msg.textContent = texto + ' Mientras tanto puedes escribir el código en el buscador.'; msg.className = 'inv-cam-msg inv-cam-err'; }
+  });
+}
+function invEscanearApagar(){
+  _ivCam.turno++;
+  if(_ivCam.reloj){ clearInterval(_ivCam.reloj); _ivCam.reloj = null; }
+  if(_ivCam.stream){ try { _ivCam.stream.getTracks().forEach(function(t){ t.stop(); }); } catch(e){} _ivCam.stream = null; }
+  if(_ivCam.video){ try { _ivCam.video.srcObject = null; } catch(e){} _ivCam.video = null; }
+  _ivCam.nativo = null; _ivCam.ocupado = false;
+}
+function invEscanearCerrar(){ invEscanearApagar(); closeM(); }
+// Lee un cuadro ya dibujado en un lienzo. Se miran muchas líneas: bien juntas cerca del centro (donde está la raya
+// roja) y otras inclinadas, por si el teléfono está torcido. Devuelve { codigo: en cuántas líneas salió }.
+var _IV_FILAS = [0, 1.2, -1.2, 2.4, -2.4, 3.6, -3.6, 5, -5, 6.5, -6.5, 8, -8, 10, -10, 12.5, -12.5, 15, -15, 18, -18, 22, -22];   // % del alto, desde el centro
+var _IV_PENDIENTES = [0.105, -0.105, 0.21, -0.21, 0.32, -0.32], _IV_INCLINADAS = [0, 3, -3, 6, -6, 10, -10];                    // unos 6°, 12° y 18°
+function _ivLeerCuadro(ctx, w, h){
+  var d = ctx.getImageData(0, 0, w, h).data, votos = {}, fila = new Array(w), listo = false;
+  var leer = function(yc, m){
+    if(listo) return;
+    for(var x = 0; x < w; x++){
+      var y = Math.round(yc + m * (x - w / 2)); if(y < 1) y = 1; else if(y > h - 2) y = h - 2;
+      var i = (y * w + x) * 4, a = i - w * 4, b = i + w * 4;
+      fila[x] = ((d[a] + d[i] + d[b]) * 0.299 + (d[a + 1] + d[i + 1] + d[b + 1]) * 0.587 + (d[a + 2] + d[i + 2] + d[b + 2]) * 0.114) / 3;
+    }
+    var cod = invCodigoLeido(invLeerFila(fila));
+    if(cod){ votos[cod] = (votos[cod] || 0) + 1; if(votos[cod] >= 3) listo = true; }
+  };
+  _IV_FILAS.forEach(function(p){ leer(h * (0.5 + p / 100), 0); });
+  _IV_PENDIENTES.forEach(function(m){ _IV_INCLINADAS.forEach(function(p){ leer(h * (0.5 + p / 100), m); }); });
+  return votos;
+}
+function _ivCamTick(){
+  var video = _ivCam.video;
+  // La ventana se cerró por otro lado (la X, tocar fuera, otra ventana encima): se apaga la cámara
+  if(!video || $('iv_video') !== video || $('ov').style.display === 'none' || (typeof S !== 'undefined' && S.page !== 'inventario')){ invEscanearApagar(); return; }
+  if(video.readyState < 2 || !video.videoWidth) return;
+  var w = Math.min(video.videoWidth, 1000), h = Math.round(video.videoHeight * w / video.videoWidth);
+  if(!_ivCam.lienzo) _ivCam.lienzo = document.createElement('canvas');
+  var cv = _ivCam.lienzo; if(cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+  var ctx = cv.getContext('2d', { willReadFrequently: true });
+  try { ctx.drawImage(video, 0, 0, w, h); } catch(e){ return; }
+  var votos = _ivLeerCuadro(ctx, w, h), mejor = '', n = 0;
+  Object.keys(votos).forEach(function(k){ if(votos[k] > n){ n = votos[k]; mejor = k; } });
+  if(mejor){ _ivCamVisto(mejor, n >= 2 ? 2 : 1); if(!_ivCam.stream) return; }
+  if(_ivCam.nativo && !_ivCam.ocupado){
+    _ivCam.ocupado = true; var turno = _ivCam.turno;
+    _ivCam.nativo.detect(video).then(function(r){ _ivCam.ocupado = false; if(turno !== _ivCam.turno) return;
+      for(var i = 0; i < (r || []).length; i++){ var c = invCodigoLeido(r[i].rawValue); if(c){ _ivCamVisto(c, 2); return; } }
+    }, function(){ _ivCam.ocupado = false; });
+  }
+  var msg = $('iv_cam_msg');
+  if(msg && Date.now() - _ivCam.desde > 9000 && !/inv-cam-err/.test(msg.className)) msg.textContent = '¿No lo lee? Acerca o aleja un poco el teléfono, busca luz y que la línea roja cruce todas las barras.';
+}
+// Para dar un código por bueno tiene que salir dos veces (en dos filas del mismo cuadro o en dos cuadros seguidos)
+function _ivCamVisto(cod, peso){
+  if(cod === _ivCam.ultimo) _ivCam.veces += peso; else { _ivCam.ultimo = cod; _ivCam.veces = peso; }
+  if(_ivCam.veces < 2) return;
+  invEscanearApagar(); closeM();
+  invIrACodigo(cod);
+}
+// Deja en pantalla el artículo de ese código (lo use la cámara o quien sea)
+function invIrACodigo(cod){
+  var num = invNumDeCodigo(cod), x = num ? _ivLista().find(function(i){ return invNumDeCodigo(i.codigo) === num; }) : null;
+  if(!x){ toast(cod + ' no está en este inventario', 'error'); return; }
+  _iv.vista = x.baja ? 'bajas' : 'uso'; _iv.cat = ''; _iv.ubicacion = ''; _iv.estado = ''; _iv.q = x.codigo;
+  var q = document.getElementById('inv-q'); if(q) q.value = x.codigo;
+  _ivSelects(); invPintar();
+  toast(x.codigo + ' · ' + (x.nombre || '') + (x.baja ? ' (dado de baja)' : ''), x.baja ? 'info' : 'success');
+  if(typeof logActividad === 'function') logActividad('inventario_escaneado', 'inventario', x.codigo, null);
+}
+
 // ── Etiquetas ────────────────────────────────────────────────────────────────
 // invEtiquetas('') prepara las de lo que se está viendo (con el filtro puesto); invEtiquetas(id), la de un artículo.
 var _ivEtq = { items: [], tam: 'mediana', porUnidad: true };
@@ -341,7 +453,8 @@ PG.inventario = function(){
     + '<button class="btn btn-p" onclick="invAbrir(\'\')">＋ Agregar artículo</button></div></div>'
     + '<div id="inv-resumen">' + _ivResumenHtml() + '</div>'
     + '<div class="inv-barra"><div id="inv-tabs" class="inv-tabs">' + _ivTabsHtml() + '</div>'
-    + '<input class="fi inv-q" id="inv-q" type="search" placeholder="Buscar por nombre, código, serial, responsable…" value="' + invEsc(_iv.q) + '" oninput="invBuscar(this.value)">'
+    + '<div class="inv-busca"><input class="fi inv-q" id="inv-q" type="search" placeholder="Buscar por nombre, código, serial, responsable…" value="' + invEsc(_iv.q) + '" oninput="invBuscar(this.value)">'
+    + '<button type="button" class="btn btn-g inv-escanear" title="Leer la etiqueta con la cámara" onclick="invEscanear()">' + _IV_ICONO_ESCANEAR + ' Escanear</button></div>'
     + '<span id="inv-selects" class="inv-selects">' + _ivSelectsHtml() + '</span></div>'
     + '<div id="inv-lista">' + _ivListaHtml() + '</div></div>';
 };

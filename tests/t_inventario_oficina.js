@@ -79,6 +79,29 @@ ok('la hoja de etiquetas: una por artículo, con código, nombre, serial, empres
 ok('...y un nombre con código no se cuela en la hoja', !/<img src=x/.test(docE) && /&lt;img src=x onerror=alert\(1\)&gt;/.test(docE) && /A&amp;B/.test(docE) && /&quot;S1&quot;/.test(docE));
 ok('con más etiquetas que las que caben, van en varias hojas', (I.invEtiquetasDoc(Array.from({ length: 25 }, (_, i) => ({ codigo: I.invCodigo(i + 1), nombre: 'X' })), 'mediana', 'P').match(/class="hoja"/g) || []).length === 2);
 
+// ════════ 3b. Leer la etiqueta (lo que hace la cámara, sin cámara) ════════
+// Una fila de imagen simulada: fondo claro y el código a «px» pixeles por unidad, con desenfoque, ruido o luz dispareja
+function filaDe(texto, px, o){ o = o || {}; const claro = o.claro || 230, oscuro = o.oscuro || 30; let f = [];
+  for (let i = 0; i < 60; i++) f.push(claro);
+  I.invCode39(texto).forEach((w, i) => { const n = Math.round(w * px); for (let k = 0; k < n; k++) f.push(i % 2 === 0 ? oscuro : claro); });
+  for (let i = 0; i < 60; i++) f.push(claro);
+  if (o.blur) { const g = f.slice(); for (let i = 0; i < f.length; i++) { let t = 0, c = 0; for (let d = -o.blur; d <= o.blur; d++) { const j = i + d; if (j >= 0 && j < f.length) { t += g[j]; c++; } } f[i] = t / c; } }
+  if (o.ruido) { let sem = 7; const azar = () => { sem = (sem * 1103515245 + 12345) & 0x7fffffff; return sem / 0x7fffffff; }; f = f.map(v => Math.max(0, Math.min(255, v + (azar() - 0.5) * o.ruido))); }
+  if (o.rampa) f = f.map((v, i) => v * (0.55 + 0.45 * i / f.length));
+  return f; }
+ok('el lector entiende lo que el propio sistema imprime (toda la tabla, ida y vuelta)', 'INV-0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ.'.split('').every(ch => I.invLeerFila(filaDe('A' + ch + 'Z', 2)) === 'A' + ch + 'Z') && Object.keys(I.inv39Tabla()).length === 40);
+ok('lee de cerca y de lejos (barras de 4 pixeles o de menos de 2)', [3, 2, 1, 0.7].every(px => I.invLeerFila(filaDe('INV-012', px)) === 'INV-012'));
+ok('lee desenfocado, con ruido, con poca diferencia entre claro y oscuro, y con sombra', I.invLeerFila(filaDe('INV-777', 2, { blur: 2, ruido: 30 })) === 'INV-777' && I.invLeerFila(filaDe('INV-003', 3, { oscuro: 90, claro: 170, ruido: 15 })) === 'INV-003' && I.invLeerFila(filaDe('INV-045', 1.2, { blur: 1, ruido: 20, rampa: true })) === 'INV-045');
+ok('lee la etiqueta de cabeza', I.invLeerFila(filaDe('INV-1000', 1.5, { blur: 1 }).reverse()) === 'INV-1000');
+ok('un código cortado (la raya no cruza todas las barras) no se lee a medias', (() => { const f = filaDe('INV-012', 2); return I.invLeerFila(f.slice(0, Math.round(f.length * 0.7))) === '' && I.invLeerFila(f.slice(Math.round(f.length * 0.3))) === ''; })());
+ok('una pared, un texto o ruido no dan códigos inventados (5.000 filas al azar)', (() => { let sem = 3, falsos = 0; const azar = () => { sem = (sem * 1103515245 + 12345) & 0x7fffffff; return sem / 0x7fffffff; };
+  for (let k = 0; k < 5000; k++) { const f = []; let v = azar() > 0.5 ? 220 : 40; while (f.length < 900) { const n = 1 + Math.floor(azar() * 9); for (let i = 0; i < n; i++) f.push(v); v = v > 128 ? 40 : 220; } if (I.invCodigoLeido(I.invLeerFila(f))) falsos++; }
+  return falsos === 0 && I.invLeerFila(new Array(900).fill(200)) === '' && I.invLeerFila([]) === ''; })());
+ok('solo se acepta lo que tiene forma de código del inventario', I.invCodigoLeido('inv-012') === 'INV-012' && I.invCodigoLeido('INV-7') === 'INV-007' && I.invCodigoLeido('INV-1000') === 'INV-1000' && I.invCodigoLeido('ABC-012') === '' && I.invCodigoLeido('INV-12A') === '' && I.invCodigoLeido('') === '');
+const LC = [{ id: 'p', codigo: 'INV-012', nombre: 'A', cantidad: 1 }, { id: 'q', codigo: 'INV-120', nombre: 'B', cantidad: 1 }, { id: 'r', codigo: 'INV-1200', nombre: 'C', cantidad: 1 }, { id: 't', codigo: 'INV-001', nombre: 'Cable inv-120 de repuesto', cantidad: 1 }];
+ok('buscar un código completo trae ESE artículo (no INV-1200 por parecerse a INV-120), lo escriba una persona o un lector', ["INV-120", "inv120", "INV'120", "INV?120", "inv 120"].every(q => ids(I.invFiltrar(LC, { vista: 'uso', q })) === 'q') && ids(I.invFiltrar(LC, { vista: 'uso', q: 'INV-1200' })) === 'r' && ids(I.invFiltrar(LC, { vista: 'uso', q: 'INV-012' })) === 'p');
+ok('...y a medio escribir sigue buscando como siempre', ids(I.invFiltrar(LC, { vista: 'uso', q: 'inv-12' })) === 'qrt' && ids(I.invFiltrar(LC, { vista: 'uso', q: 'cable' })) === 't');
+
 // ════════ 4. El panel ════════
 function elemento(){ return { innerHTML:'', textContent:'', value:'', className:'', id:'', style:{}, dataset:{}, checked:false, disabled:false, parentNode:null, classList:{add(){},remove(){},contains(){return false;},toggle(){}}, children:[], appendChild(){}, removeChild(){}, remove(){}, insertBefore(){}, setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}, addEventListener(){}, removeEventListener(){}, click(){}, focus(){}, blur(){}, select(){}, closest(){return null;}, matches(){return false;}, getBoundingClientRect(){return {top:0,left:0,width:0,height:0,bottom:0,right:0};}, querySelector(){return null;}, querySelectorAll(){return [];} }; }
 const els = {}, abiertas = [];
@@ -224,6 +247,48 @@ function baseFalsa(docInv){
   ok('si el navegador bloquea la ventana, lo dice (y no cierra)', /^error:El navegador bloqueó la ventana/.test(avisos[0]) && cerradas === 0); ctx._sinVentanas = false;
   avisos.length = 0; ctx.invEtiquetas('inv_c');
   ok('algo dado de baja no saca etiqueta', /^info:Ese artículo no lleva etiqueta/.test(avisos[0]));
+
+  // ── 4f-bis. Escanear ──
+  ok('el botón «Escanear» está junto al buscador', /class="inv-busca"><input[^>]*id="inv-q"[^>]*><button[^>]*onclick="invEscanear\(\)"[^>]*>.*Escanear<\/button><\/div>/.test(ctx.PG.inventario()));
+  // El lienzo de mentira: todas las filas de la imagen traen el mismo código
+  const lienzoCon = (texto, w, h) => { const fila = filaDe(texto, (w - 140) / I.invCode39(texto).reduce((a, b) => a + b, 0)); while (fila.length < w) fila.push(230);
+    return { getImageData(){ const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, v = fila[x]; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; } return { data: d }; } }; };
+  const votos = ctx._ivLeerCuadro(lienzoCon('INV-002', 640, 200), 640, 200);
+  ok('de un cuadro de la cámara sale el código, visto en varias líneas', Object.keys(votos).join() === 'INV-002' && votos['INV-002'] >= 3);
+  ok('...y de un cuadro sin etiqueta no sale nada', Object.keys(ctx._ivLeerCuadro({ getImageData(){ return { data: new Uint8ClampedArray(640 * 200 * 4).fill(180) }; } }, 640, 200)).length === 0);
+  S.inventarioOficina = [{ id: 'inv_a', codigo: 'INV-001', nombre: 'Laptop', cantidad: 1, valorUnit: 1 }, { id: 'inv_b', codigo: 'INV-002', nombre: 'Sillas', categoria: 'Silla', cantidad: 6, valorUnit: 1 }, { id: 'inv_c', codigo: 'INV-003', nombre: 'Teléfono', cantidad: 1, valorUnit: 1, baja: { motivo: 'Se perdió', fecha: '2026-11-20', por: 'Ana' } }];
+  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat='Laptop'; _iv.ubicacion=''; _iv.estado='';"); ctx.PG.inventario(); avisos.length = 0; bitacora.length = 0;
+  let apagadas = 0; const pista = { stop(){ apagadas++; } }, camara = { getTracks(){ return [pista]; } };
+  dentro('_ivCam.ultimo = ""; _ivCam.veces = 0;'); vm.runInContext('_ivCam.stream = __cam;', Object.assign(ctx, { __cam: camara })); cerradas = 0;
+  ctx._ivCamVisto('INV-002', 1);
+  ok('una sola lectura no basta (el Code 39 no trae dígito de control)', cerradas === 0 && apagadas === 0 && avisos.length === 0);
+  ctx._ivCamVisto('INV-009', 1); ctx._ivCamVisto('INV-002', 1);
+  ok('...ni dos lecturas distintas seguidas', cerradas === 0 && apagadas === 0);
+  ctx._ivCamVisto('INV-002', 1);
+  ok('con dos iguales: apaga la cámara, cierra y deja ESE artículo en pantalla (quitando los otros filtros)', cerradas === 1 && apagadas === 1 && dentro('_iv.q') === 'INV-002' && dentro('_iv.cat') === '' && els['inv-q'].value === 'INV-002' && (els['inv-lista'].innerHTML.match(/class="inv-card"/g) || []).length === 1 && />Sillas</.test(els['inv-lista'].innerHTML) && /^success:INV-002 · Sillas/.test(avisos[0]) && /inventario_escaneado:inventario:INV-002/.test(bitacora.join()));
+  avisos.length = 0; ctx.invIrACodigo('INV-003');
+  ok('si lo escaneado está dado de baja, lo muestra en esa pestaña y lo dice', dentro('_iv.vista') === 'bajas' && /^info:INV-003 · Teléfono \(dado de baja\)/.test(avisos[0]) && /Se perdió/.test(els['inv-lista'].innerHTML));
+  avisos.length = 0; ctx.invIrACodigo('INV-999');
+  ok('si el código no es de este inventario, lo dice y no mueve nada', /^error:INV-999 no está en este inventario/.test(avisos[0]) && dentro('_iv.q') === 'INV-003');
+  // La cámara: permisos y apagado
+  avisos.length = 0; ctx.navigator.mediaDevices = undefined; ctx.invEscanear();
+  ok('en un navegador sin cámara lo dice y no abre nada', /^error:Este navegador no deja usar la cámara/.test(avisos[0]));
+  let pedida = null, soltar = null, negar = null; apagadas = 0;
+  ctx.navigator.mediaDevices = { getUserMedia(o){ pedida = o; return new Promise((res, rej) => { soltar = res; negar = rej; }); } };
+  let relojes = 0; ctx.setInterval = () => { relojes++; return 77; }; ctx.clearInterval = () => {};
+  els.ov.style.display = 'none'; ctx.invEscanear();
+  ok('al tocar «Escanear» pide la cámara de atrás, sin micrófono', pedida && pedida.audio === false && pedida.video.facingMode.ideal === 'environment' && els.mtt.textContent === 'Escanear etiqueta' && /<video id="iv_video" playsinline muted autoplay>/.test(els.mbd.innerHTML) && els.ov.style.display === 'flex');
+  els.iv_video = elemento(); els.iv_video.play = () => {}; soltar(camara); await vueltas();
+  ok('...y cuando el teléfono la da, empieza a leer', relojes === 1 && dentro('_ivCam.stream') === camara && /línea roja/.test(els.iv_cam_msg.textContent));
+  ctx.invEscanearCerrar();
+  ok('al cerrar se apaga la cámara', apagadas === 1 && dentro('_ivCam.stream') === null);
+  els.ov.style.display = 'none'; ctx.invEscanear(); els.ov.style.display = 'none'; soltar(camara); await vueltas();
+  ok('si cierran la ventana mientras el teléfono pregunta por el permiso, la cámara no se queda prendida', apagadas === 2 && dentro('_ivCam.stream') === null);
+  els.ov.style.display = 'none'; els.iv_cam_msg = elemento(); ctx.invEscanear(); negar(Object.assign(new Error('x'), { name: 'NotAllowedError' })); await vueltas();
+  ok('sin permiso de cámara lo explica y recuerda que se puede escribir el código', /No hay permiso para usar la cámara/.test(els.iv_cam_msg.textContent) && /escribir el código en el buscador/.test(els.iv_cam_msg.textContent));
+  ctx.invEscanearApagar();
+  dentro('_ivCam.video = {}; _ivCam.stream = __cam;'); els.ov.style.display = 'none'; apagadas = 0; ctx._ivCamTick();
+  ok('si la ventana se cerró por otro lado (la X, otra ventana), el lector se apaga solo', apagadas === 1 && dentro('_ivCam.stream') === null);
 
   // ── 4g. Lo cargado antes de los códigos ──
   B = baseFalsa({ items: [{ id: 'inv_v1', nombre: 'De antes', cantidad: 1, valorUnit: 5, creado: '2026-02-01T00:00:00.000Z' }] }); ctx.db = B;

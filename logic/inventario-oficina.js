@@ -153,12 +153,15 @@ function invResumen(items){
 function invFiltrar(items, f){
   f = f || {};
   var palabras = invPlano(f.q).split(/\s+/).filter(Boolean);
+  // «INV-012», «inv012» o «INV'012» (así lo escribe un lector con el teclado en español): ese artículo y no INV-0120
+  var mCod = /^inv[^a-z0-9]?(\d{3,})$/.exec(invPlano(f.q).trim()), numBuscado = mCod ? parseInt(mCod[1], 10) : 0;
   return (items || []).filter(function(x){
     if(!x) return false;
     if((f.vista === 'bajas') === invEnUso(x)) return false;
     if(f.cat && (x.categoria || 'Otro') !== f.cat) return false;
     if(f.ubicacion && (x.ubicacion || 'Oficina') !== f.ubicacion) return false;
     if(f.estado && (x.estado || '') !== f.estado) return false;
+    if(numBuscado) return invNumDeCodigo(x.codigo) === numBuscado;
     if(!palabras.length) return true;
     var donde = invPlano([x.codigo, x.nombre, x.categoria, x.marca, x.serial, x.ubicacion, x.area, x.responsable, x.nota, x.baja && x.baja.motivo].join(' '));
     var sinGuion = donde.replace(/[^a-z0-9 ]/g, '');
@@ -212,13 +215,19 @@ var INV_ETQ_TOPE = 200;                                      // de una misma fil
 // Code 39: cada letra son 5 barras y 4 espacios, 3 de ellos anchos. Las barras salen de la clave «2 de 5» del
 // número de la letra dentro de su decena, y la decena dice cuál de los 4 espacios es el ancho. Devuelve los
 // anchos alternando barra, espacio, barra… empezando por barra (con los asteriscos de inicio y fin).
+var INV39_ALFA = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ-. *', INV39_BARRAS = ['10001', '01001', '11000', '00101', '10100', '01100', '00011', '10010', '01010', '00110'], INV39_ESPACIO = [1, 2, 3, 0];
+// Los 9 elementos de una letra (barra, espacio, barra…): '1' = ancho, '0' = angosto
+function inv39Patron(ch){
+  var i = INV39_ALFA.indexOf(ch), b = INV39_BARRAS[i % 10], ancho = INV39_ESPACIO[Math.floor(i / 10)], p = '';
+  if(i < 0) return '';
+  for(var k = 0; k < 5; k++){ p += b.charAt(k); if(k < 4) p += (k === ancho ? '1' : '0'); }
+  return p;
+}
 function invCode39(texto){
-  var ALFA = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ-. *', BARRAS = ['10001', '01001', '11000', '00101', '10100', '01100', '00011', '10010', '01010', '00110'], ESPACIO = [1, 2, 3, 0];
   var N = 2, W = 5, limpio = String(texto == null ? '' : texto).toUpperCase().replace(/[^0-9A-Z. -]/g, ''), out = [];
   if(!limpio) return out;
   ('*' + limpio + '*').split('').forEach(function(ch, n, todas){
-    var i = ALFA.indexOf(ch), b = BARRAS[i % 10], ancho = ESPACIO[Math.floor(i / 10)];
-    for(var k = 0; k < 5; k++){ out.push(b.charAt(k) === '1' ? W : N); if(k < 4) out.push(k === ancho ? W : N); }
+    inv39Patron(ch).split('').forEach(function(e){ out.push(e === '1' ? W : N); });
     if(n < todas.length - 1) out.push(N);   // el espacio entre una letra y la siguiente
   });
   return out;
@@ -267,6 +276,75 @@ function invEtiquetasDoc(etiquetas, tam, empresa){
     + hojas.map(function(h){ return '<div class="hoja">' + h.map(una).join('') + '</div>'; }).join('')
     + '</body></html>';
 }
+
+// ── Leer la etiqueta con la cámara (28-nov-2026, Adam: "agrégale el botón de escanear") ──
+// La cámara da una imagen; de ella se toman varias filas horizontales y cada una se pasa por aquí. Una fila es
+// una lista de claridades (0 = negro, 255 = blanco). Se convierte en rachas (barra, espacio, barra…) y se busca
+// un Code 39 completo: asterisco, letras, asterisco. Sirve al derecho y al revés (etiqueta de cabeza).
+var _inv39Tabla = null;
+function inv39Tabla(){
+  if(_inv39Tabla) return _inv39Tabla;
+  _inv39Tabla = {};
+  INV39_ALFA.split('').forEach(function(ch){ _inv39Tabla[inv39Patron(ch)] = ch; });
+  return _inv39Tabla;
+}
+// Rachas de una fila: números positivos = barra oscura, negativos = espacio claro. El corte entre claro y
+// oscuro se saca de cada zona de la fila (la luz nunca es pareja); donde no hay contraste, todo es claro.
+function invRachas(fila){
+  var n = fila.length, B = Math.max(8, Math.round(n / 24)), nb = Math.ceil(n / B), mn = [], mx = [], b, i, v;
+  for(b = 0; b < nb; b++){
+    var lo = 255, hi = 0;
+    for(i = b * B; i < Math.min(n, (b + 1) * B); i++){ v = fila[i]; if(v < lo) lo = v; if(v > hi) hi = v; }
+    mn.push(lo); mx.push(hi);
+  }
+  var r = [], cur = -1, len = 0;
+  for(i = 0; i < n; i++){
+    b = Math.floor(i / B);
+    var l = Math.min(mn[b], b > 0 ? mn[b - 1] : 255, b < nb - 1 ? mn[b + 1] : 255), h = Math.max(mx[b], b > 0 ? mx[b - 1] : 0, b < nb - 1 ? mx[b + 1] : 0);
+    var oscuro = (h - l >= 50 && fila[i] < (l + h) / 2) ? 1 : 0;
+    if(oscuro === cur) len++; else { if(cur >= 0) r.push(cur ? len : -len); cur = oscuro; len = 1; }
+  }
+  if(cur >= 0) r.push(cur ? len : -len);
+  return r;
+}
+// Una letra: de sus 5 barras, 2 son anchas; de sus 4 espacios, 1. Barras y espacios se miden por separado
+// porque la tinta (o el desenfoque) engorda las barras y adelgaza los espacios.
+function _inv39Letra(W, p){
+  var barras = [W[p], W[p + 2], W[p + 4], W[p + 6], W[p + 8]], esp = [W[p + 1], W[p + 3], W[p + 5], W[p + 7]];
+  var ob = barras.slice().sort(function(a, b){ return a - b; }), oe = esp.slice().sort(function(a, b){ return a - b; });
+  if(ob[3] < ob[2] * 1.3 + 0.5 || oe[3] < oe[2] * 1.3 + 0.5) return null;      // los anchos tienen que despegarse de los angostos
+  if(ob[4] > ob[0] * 7 + 2 || oe[3] > oe[0] * 7 + 2) return null;              // ni tanto: eso ya no es una barra, es otra cosa
+  var cb = (ob[2] + ob[3]) / 2, ce = (oe[2] + oe[3]) / 2, pat = '';
+  for(var k = 0; k < 9; k++) pat += (W[p + k] > (k % 2 === 0 ? cb : ce)) ? '1' : '0';
+  var T = inv39Tabla();
+  return Object.prototype.hasOwnProperty.call(T, pat) ? T[pat] : null;
+}
+function invLeerRachas(rachas){
+  var W = rachas.map(Math.abs);
+  for(var s0 = 0; s0 + 9 <= rachas.length; s0++){
+    if(rachas[s0] <= 0) continue;                                  // una letra empieza en barra
+    if(_inv39Letra(W, s0) !== '*') continue;
+    var ancho0 = 0, k; for(k = 0; k < 9; k++) ancho0 += W[s0 + k];
+    var txt = '', p = s0 + 10, cerro = false;
+    for(var c = 0; c < 24 && p + 9 <= rachas.length; c++, p += 10){
+      var an = 0; for(k = 0; k < 9; k++) an += W[p + k];
+      if(an < ancho0 * 0.6 || an > ancho0 * 1.6) break;            // todas las letras miden parecido
+      if(W[p - 1] > ancho0 * 0.5) break;                           // el espacio entre letras es angosto
+      var ch = _inv39Letra(W, p);
+      if(ch === null) break;
+      if(ch === '*'){ cerro = true; break; }
+      txt += ch;
+    }
+    if(cerro && txt) return txt;
+  }
+  return '';
+}
+function invLeerFila(fila){
+  var r = invRachas(fila);
+  return invLeerRachas(r) || invLeerRachas(r.slice().reverse());
+}
+// Solo se acepta lo que tiene forma de código del inventario (el Code 39 no trae dígito de control)
+function invCodigoLeido(texto){ var m = /^INV-(\d{1,6})$/.exec(String(texto || '').trim().toUpperCase()); return m ? invCodigo(parseInt(m[1], 10)) : ''; }
 
 // ── Quién entra ──────────────────────────────────────────────────────────────
 // Los administradores y quien tenga el permiso «Inventario de oficina». El vendedor de un concesionario, nunca.
@@ -333,5 +411,6 @@ if(typeof module !== 'undefined' && module.exports){
     invEsc: invEsc, invTexto: invTexto, invPlano: invPlano, invCant: invCant, invValor: invValor, invEnUso: invEnUso, invCodigo: invCodigo, invNumDeCodigo: invNumDeCodigo, invSerialKey: invSerialKey,
     invAsignarCodigos: invAsignarCodigos, invLimpiar: invLimpiar, invAplicar: invAplicar, invResumen: invResumen, invFiltrar: invFiltrar, invOrdenar: invOrdenar,
     invUbicaciones: invUbicaciones, invSugerencias: invSugerencias, invFilaExcel: invFilaExcel,
-    INV_ETQ_TAM: INV_ETQ_TAM, INV_ETQ_HOJA: INV_ETQ_HOJA, INV_ETQ_TOPE: INV_ETQ_TOPE, invCode39: invCode39, invBarrasSvg: invBarrasSvg, invEtiquetasDe: invEtiquetasDe, invEtiquetasHojas: invEtiquetasHojas, invEtiquetasDoc: invEtiquetasDoc };
+    INV_ETQ_TAM: INV_ETQ_TAM, INV_ETQ_HOJA: INV_ETQ_HOJA, INV_ETQ_TOPE: INV_ETQ_TOPE, invCode39: invCode39, invBarrasSvg: invBarrasSvg, invEtiquetasDe: invEtiquetasDe, invEtiquetasHojas: invEtiquetasHojas, invEtiquetasDoc: invEtiquetasDoc,
+    inv39Patron: inv39Patron, inv39Tabla: inv39Tabla, invRachas: invRachas, invLeerRachas: invLeerRachas, invLeerFila: invLeerFila, invCodigoLeido: invCodigoLeido };
 }

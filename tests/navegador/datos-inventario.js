@@ -9,9 +9,11 @@
   var usuario = rol === 'empleado' ? { nombre: 'Empleada Prueba', email: 'empleada@pagasi.local', rol: 'Empleado', permisos: ['dash', 'inventario'], concesionarios: [] }
     : rol === 'sin' ? { nombre: 'Vendedor Prueba', email: 'vendedor@pagasi.local', rol: 'Vendedor', permisos: ['dash', 'clientes'], concesionarios: [] }
     : { nombre: 'Adam Prueba', email: 'adam@pagasi.local', rol: 'Administrador', permisos: TODO, concesionarios: [] };
-  // ?ir=inventario abre esa pantalla sola al cargar (para sacar capturas sin tocar nada)
+  // ?ir=inventario abre esa pantalla sola al cargar, cuando el Dashboard ya terminó de pintarse (para sacar capturas sin tocar nada)
+  // &accion=escanear toca «Escanear» solo (para probar el lector con una cámara de mentira); la página no termina de cargar hasta pasados 11 s
   var ir = (/[?&]ir=([a-z]+)/.exec(location.search) || [])[1];
-  if(ir){ var t = setInterval(function(){ if(typeof S !== 'undefined' && S.currentUser && typeof nav === 'function' && document.getElementById('cnt')){ clearInterval(t); setTimeout(function(){ nav(ir); }, 300); } }, 150); }
+  if(/[?&]accion=escanear/.test(location.search)){ window.__espera = new Image(); window.__espera.src = '/__espera?ms=11000'; }
+  if(ir){ var t = setInterval(function(){ if(typeof S !== 'undefined' && S.currentUser && typeof nav === 'function' && document.getElementById('cnt')){ clearInterval(t); setTimeout(function(){ nav(ir); if(/[?&]accion=escanear/.test(location.search)) setTimeout(function(){ invEscanear(); }, 600); }, 1500); } }, 150); }
   window.__DATOS_PRUEBA = {
     usuarioActual: { uid: 'u-prueba', email: usuario.email, displayName: usuario.nombre },
     colecciones: {
