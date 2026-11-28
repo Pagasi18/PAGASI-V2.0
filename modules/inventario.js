@@ -78,7 +78,7 @@ function _ivAcciones(x){
 function _ivListaHtml(){
   var aviso = _invEscucha.error ? '<div class="inv-aviso">' + invEsc(_invEscucha.error) + '</div>' : '';
   var todos = _ivLista(), filas = _ivVisibles(), bajas = _iv.vista === 'bajas';
-  if(!filas.length && !todos.length && !_invEscucha.listo && !_invEscucha.error) return '<div class="card inv-vacio"><div class="inv-vacio-t">Cargando el inventario…</div></div>';
+  if(!filas.length && !todos.length && (!_invEscucha.listo || _ivAlDia.corriendo) && !_invEscucha.error) return '<div class="card inv-vacio"><div class="inv-vacio-t">Cargando el inventario…</div></div>';
   if(!filas.length){
     var hayAlgo = todos.some(function(x){ return bajas ? !invEnUso(x) : invEnUso(x); });
     var msg = _ivHayFiltro() && hayAlgo
@@ -450,18 +450,17 @@ function invEtiquetasAbrir(){
   if(typeof logActividad === 'function') logActividad('inventario_etiquetas', 'inventario', etqs.length === 1 ? (etqs[0].codigo || '') : '', { etiquetas: etqs.length, tamano: _ivEtq.tam });
   closeM();
 }
-// Al abrir el módulo (una vez por sesión): se mira si en el documento de antes hay algo sin traer —lo que se cargó
-// cuando el inventario estaba en Finanzas, o lo que alguien agregue desde una pestaña vieja— o si hay artículos sin
-// código. Solo si hace falta se escribe (un cambio «aldia»). Si falla, se vuelve a intentar la próxima vez.
+// Cada vez que se abre el módulo (como mucho una vez por minuto): se mira si en el documento de antes hay algo sin
+// traer —lo que se cargó cuando el inventario estaba en Finanzas, o lo que alguien agregue desde una pestaña abierta
+// desde antes de publicar— o si hay artículos sin código. Solo si hace falta se escribe (un cambio «aldia»). Son dos
+// lecturas; si falla, se vuelve a intentar en la próxima entrada.
+var _ivAlDia = { ultima: 0, corriendo: false };
 function _ivPonerAlDia(){
-  if(window._ivAlDiaHecho || typeof db === 'undefined' || !db) return;
-  window._ivAlDiaHecho = true;
-  var fallo = function(){ window._ivAlDiaHecho = false; };
+  if(_ivAlDia.corriendo || typeof db === 'undefined' || !db || Date.now() - _ivAlDia.ultima < 60000) return;
+  _ivAlDia.corriendo = true; _ivAlDia.ultima = Date.now();
+  var fin = function(){ _ivAlDia.corriendo = false; _ivSelects(); invPintar(); }, fallo = function(){ _ivAlDia.ultima = 0; fin(); };
   try {
-    invRevisarAlDia().then(function(falta){
-      if(!falta) return;
-      return invGuardar({ tipo: 'aldia' }).then(function(){ _ivSelects(); invPintar(); });
-    }).then(null, fallo);
+    invRevisarAlDia().then(function(falta){ if(falta) return invGuardar({ tipo: 'aldia' }); }).then(fin, fallo);
   } catch(e){ fallo(); }
 }
 

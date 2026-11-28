@@ -248,7 +248,7 @@ function baseFalsa(docNuevo, docViejo){
     { id: "inv_b');alert(1);('", codigo: 'INV-002', nombre: 'Sillas', categoria: 'Silla', ubicacion: 'Oficina', cantidad: 6, valorUnit: 30, estado: 'Bueno', creado: '2026-11-02T10:00:00.000Z' },
     { id: 'inv_c', codigo: 'INV-003', nombre: 'Teléfono', categoria: 'Teléfono / Celular', ubicacion: 'Oficina', cantidad: 1, valorUnit: 140, estado: 'Bueno', creado: '2026-11-03T10:00:00.000Z', baja: { motivo: 'Se perdió', fecha: '2026-11-20', por: 'Ana', nota: '' } }] });
   ctx.db = B; S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); S.page = 'inventario'; S.concesionarios = [];
-  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat=''; _iv.ubicacion=''; _iv.estado=''; _iv.orden='reciente'; window._ivAlDiaHecho=true;");
+  dentro("_iv.vista='uso'; _iv.q=''; _iv.cat=''; _iv.ubicacion=''; _iv.estado=''; _iv.orden='reciente'; _ivAlDia.ultima=Date.now(); _ivAlDia.corriendo=false;");
   let h = ctx.PG.inventario();
   ok('la página trae título, botones, resumen, buscador, filtros y la lista', /Inventario de oficina/.test(h) && /onclick="invAbrir\(''\)">＋ Agregar artículo/.test(h) && /invExcel\(\)/.test(h) && /invImprimir\(\)/.test(h) && /invEtiquetas\(''\)/.test(h) && /id="inv-q"/.test(h) && /id="inv-resumen"/.test(h) && /id="inv-selects"/.test(h) && /En uso \(2\)/.test(h) && /Dados de baja \(1\)/.test(h));
   ok('los números de arriba: 2 artículos, 7 unidades, $280, 1 por revisar', /<div class="st-v"[^>]*>2<\/div><div class="st-l">Artículos/.test(h) && />7<\/div><div class="st-l">Unidades/.test(h) && /280,00<\/div><div class="st-l">Valor total/.test(h) && />1<\/div><div class="st-l">Por revisar/.test(h));
@@ -350,19 +350,21 @@ function baseFalsa(docNuevo, docViejo){
 
   // ── 4g. Al abrir el módulo ──
   B = baseFalsa(null, { items: [{ id: 'inv_v1', nombre: 'De antes', cantidad: 1, valorUnit: 5, creado: '2026-02-01T00:00:00.000Z' }] }); ctx.db = B;
-  S.inventarioOficina = []; S.page = 'inventario'; dentro('window._ivAlDiaHecho=false; _invEscucha.listo=false; _invEscucha.activa=false; _invEscucha.error="";');
+  S.inventarioOficina = []; S.page = 'inventario'; dentro('_ivAlDia.ultima=0; _ivAlDia.corriendo=false; _invEscucha.listo=false; _invEscucha.activa=false; _invEscucha.error="";');
   let hAbrir = ctx.PG.inventario();
   ok('mientras llega la primera lectura dice «Cargando», no «no hay nada»', /Cargando el inventario/.test(hAbrir) && !/Todavía no hay nada cargado/.test(hAbrir));
   await vueltas(60);
   ok('al abrir el módulo se trae lo de antes y recibe su código (una sola escritura)', B.doc && B.doc.items[0].codigo === 'INV-001' && B.escritos === 1 && S.inventarioOficina[0].codigo === 'INV-001' && B.escritosViejo === 0);
-  dentro('window._ivAlDiaHecho=false;'); ctx.PG.inventario(); await vueltas(60);
+  dentro('_ivAlDia.ultima=0; _ivAlDia.corriendo=false;'); ctx.PG.inventario(); await vueltas(60);
   ok('...y con todo al día, abrirlo otra vez no escribe nada', B.escritos === 1);
-  B.falla = Object.assign(new Error('offline'), { code: 'unavailable' }); dentro('window._ivAlDiaHecho=false;'); ctx.PG.inventario(); await vueltas(60);
-  ok('...si esa revisión falla (sin internet), se vuelve a intentar la próxima vez', dentro('window._ivAlDiaHecho') === false); B.falla = null;
+  const lect = B.lecturas; ctx.PG.inventario(); await vueltas(60);
+  ok('...ni vuelve a leer si se entra dos veces seguidas (como mucho una revisión por minuto)', B.lecturas === lect);
+  B.falla = Object.assign(new Error('offline'), { code: 'unavailable' }); dentro('_ivAlDia.ultima=0; _ivAlDia.corriendo=false;'); ctx.PG.inventario(); await vueltas(60);
+  ok('...si esa revisión falla (sin internet), se vuelve a intentar la próxima vez', dentro('_ivAlDia.ultima') === 0 && dentro('_ivAlDia.corriendo') === false); B.falla = null;
 
   // ── 4h. La ventana de editar manda solo lo que se tocó, y un guardado lento no toca ventanas ajenas ──
   B = baseFalsa({ sec: 2, viejos: [], items: [{ id: 'inv_a', codigo: 'INV-001', nombre: 'Laptop', categoria: 'Laptop', marca: 'M1', serial: 'S-1', ubicacion: 'Oficina', area: 'Caja', responsable: 'Luis', cantidad: 1, valorUnit: 100, estado: 'Bueno', fecha: '', nota: '', creado: '2026-11-29T00:30:00.000Z', creadoPor: 'Ana' }] }); ctx.db = B;
-  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); dentro('window._ivAlDiaHecho=true; _iv.pegajoso=null; _iv.q=""; _iv.vista="uso";');
+  S.inventarioOficina = JSON.parse(JSON.stringify(B.doc.items)); dentro('_ivAlDia.ultima=Date.now(); _ivAlDia.corriendo=false; _iv.pegajoso=null; _iv.q=""; _iv.vista="uso";');
   const CASILLAS = { nombre: 'iv_nombre', categoria: 'iv_cat', marca: 'iv_marca', serial: 'iv_serial', cantidad: 'iv_cant', ubicacion: 'iv_ubic', area: 'iv_area', responsable: 'iv_resp', estado: 'iv_estado', valorUnit: 'iv_valor', fecha: 'iv_fecha', nota: 'iv_nota' };
   const poner = d => { Object.keys(CASILLAS).forEach(k => { els[CASILLAS[k]] = elemento(); els[CASILLAS[k]].value = d[k] == null ? '' : String(d[k]); }); };
   const comoEsta = () => Object.assign({}, B.doc.items[0]);
