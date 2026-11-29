@@ -20,10 +20,11 @@
 var LND_MB = 1024 * 1024;
 var LND_MAX_ARCHIVOS = 12;
 var LND_MAX_PDF = 10 * LND_MB;        // cada PDF
-var LND_MAX_TOTAL = 15 * LND_MB;      // todo junto, ya preparado
+var LND_MAX_TOTAL = 11 * LND_MB;      // todo junto, ya preparado (el servidor acepta 12)
 var LND_LADO = 2000;                  // las fotos salen con este lado mayor como mucho (se lee bien la letra a mano)
 var LND_JPG = 0.82;
-var LND_ESPERA_MS = 170 * 1000;       // subir + leer; el servidor corta a los 100 segundos de recibirlos
+var LND_ESPERA_MS = 230 * 1000;       // subir (con internet lento, hasta 2 minutos) + leer; el servidor corta a los 100 segundos de recibirlos
+var LND_REVISAR_MS = 700;             // al escribir una cédula o un teléfono, se espera esto antes de revisar en la lista negra
 
 // Las casillas: [clave, etiqueta, grupo, tipo]. Son las que nombró Luis, con el nombre que tienen en la ficha.
 var LND_CAMPOS = [
@@ -167,14 +168,18 @@ function _lndUid(){
   try { var u = typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser; if(u && u.uid) return u.uid; } catch(e){}
   return (typeof S !== 'undefined' && S.currentUser && S.currentUser.uid) || null;
 }
+// A dónde van los documentos: al servidor de Pagasi. La dirección guardada en la configuración solo se usa si es
+// de Google (la puerta pública o la función) o una ruta de esta misma página; si no, va la de siempre.
+function lndUrlValida(u){ return typeof u === 'string' && (/^\/[^\/\\]/.test(u) || /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(gateway\.dev|run\.app|cloudfunctions\.net)\/[^\s]*$/i.test(u)); }
 function _lndUrl(){
-  return (typeof _waRoot !== 'undefined' && _waRoot && _waRoot._waCfg && _waRoot._waCfg.urlEquipo)
-    || (typeof WA_URL_EQUIPO !== 'undefined' ? WA_URL_EQUIPO : 'https://pagasi-webhook-5ao0p23z.ue.gateway.dev/equipo');
+  var guardada = (typeof _waRoot !== 'undefined' && _waRoot && _waRoot._waCfg && _waRoot._waCfg.urlEquipo) || '';
+  return lndUrlValida(guardada) ? guardada : (typeof WA_URL_EQUIPO !== 'undefined' ? WA_URL_EQUIPO : 'https://pagasi-webhook-5ao0p23z.ue.gateway.dev/equipo');
 }
 // Al cerrar sesión (y si entra otra persona en la misma pestaña): nada de lo leído queda
 function lndOlvidar(){
   if(_lnd.ctl){ _lnd.ctl.cancelada = true; try { _lnd.ctl.abort(); } catch(e){} }
   if(_lnd.reloj) clearInterval(_lnd.reloj);
+  if(_lnd.pausa) clearTimeout(_lnd.pausa);
   _lnd = { archivos: [], sec: _lnd.sec, avisos: [], leyendo: false, paso: '', t0: 0, reloj: null, ctl: null, error: '', datos: null, form: null, revision: null, revisando: '', costo: null, tasaUsada: 0, uid: null };
 }
 function lndPuedeCargar(){
@@ -191,6 +196,7 @@ function lndAgregar(files){
   if(_lnd.leyendo) return;
   var r = lndSumarArchivos(_lnd.archivos, Array.prototype.slice.call(files || []), _lnd.sec);
   _lnd.archivos = r.lista; _lnd.sec = r.sec; _lnd.avisos = r.errores; _lnd.error = '';
+  _lnd.uid = _lndUid();                      // de quién son: si entra otra persona en esta pestaña, no los ve
   lndPintar();
 }
 function lndElegir(input){ var f = input && input.files; lndAgregar(f); try { input.value = ''; } catch(e){} }
@@ -308,7 +314,12 @@ function _lndClaves(){ var f = _lnd.form || {}; return typeof lnClavesDe === 'fu
 function lndRevisar(){
   if(!_lnd.form || typeof lnConsultar !== 'function') return Promise.resolve();
   var claves = _lndClaves(), firma = lnFirma(claves);
-  if(_lnd.revision && _lnd.revision.firma === firma && !_lnd.revision.error) return Promise.resolve();
+  if(_lnd.revision && _lnd.revision.firma === firma && !_lnd.revision.error){
+    // Ya está revisado así. Si había otra consulta en camino (cambió una cédula y la devolvió), esa ya no vale:
+    // sin esto, al llegar pintaba la revisión de la cédula que ya no está en la casilla (revisión del 28-nov-2026)
+    if(_lnd.revisando){ _lnd.revisando = ''; _lndPintarRev(); }
+    return Promise.resolve();
+  }
   if(!claves.length){ _lnd.revisando = ''; _lnd.revision = { firma: firma, claves: [], coincidencias: [], error: null }; _lndPintarRev(); return Promise.resolve(); }
   _lnd.revisando = firma; _lndPintarRev();
   return lnConsultar(claves).then(function(r){
@@ -361,8 +372,11 @@ function lndCampo(el){
   try { el.style.borderColor = String(el.value).trim() ? '' : '#F59E0B'; el.style.background = String(el.value).trim() ? '' : 'rgba(245,158,11,.07)'; } catch(e){}
   if(k === 'ingreso'){ var n = document.getElementById('lnd-ing-nota'); if(n) n.innerHTML = _lndIngresoNotaHtml(); }
   if(k === 'cedula'){ var y = document.getElementById('lnd-ya'); if(y) y.innerHTML = _lndYaHtml(); }
+  // Una cédula o un teléfono que cambia se vuelve a revisar en la lista negra mientras se escribe (con una pausa),
+  // sin esperar a que la persona salga de la casilla
+  if(LND_REVISABLES[k]){ if(_lnd.pausa) clearTimeout(_lnd.pausa); _lnd.pausa = setTimeout(function(){ _lnd.pausa = null; lndRevisar(); }, LND_REVISAR_MS); }
 }
-function lndCampoListo(el){ lndCampo(el); var k = el && el.dataset ? el.dataset.k : ''; if(LND_REVISABLES[k]) lndRevisar(); }
+function lndCampoListo(el){ lndCampo(el); var k = el && el.dataset ? el.dataset.k : ''; if(LND_REVISABLES[k]){ if(_lnd.pausa){ clearTimeout(_lnd.pausa); _lnd.pausa = null; } lndRevisar(); } }
 // El botón «usar la tasa de hoy»: bolívares al mes → dólares
 function lndIngresoTasa(){
   if(!_lnd.datos || !_lnd.form) return;
@@ -429,7 +443,7 @@ function _lndArchivosHtml(){
 function _lndSubirHtml(){
   var avisos = (_lnd.avisos || []).map(function(t){ return '<div>' + lndEsc(t) + '</div>'; }).join('');
   return '<div class="card" style="padding:14px">'
-    + '<div style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin-bottom:10px">Sube los papeles de <b>un</b> cliente: cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas, y la constancia de trabajo o la certificación de ingresos. En <b>PDF o fotos</b>. El sistema los lee, llena los datos y revisa a todos en la lista negra. <b>No se guarda nada</b> hasta que tú lo pases a la ficha del cliente.</div>'
+    + '<div style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin-bottom:10px">Sube los papeles de <b>un</b> cliente: cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas, y la constancia de trabajo o la certificación de ingresos. En <b>PDF o fotos</b>. Se envían a Claude (la inteligencia artificial que ya usa Pagasi) solo para leerlos; el sistema llena los datos y revisa a todos en la lista negra. <b>Aquí no se guarda nada</b> hasta que tú lo pases a la ficha del cliente.</div>'
     + (_lnd.leyendo ? '' : '<div ondragover="event.preventDefault()" ondrop="lndSoltar(event)" style="border:1.5px dashed var(--rim2);border-radius:12px;padding:18px 14px;text-align:center;background:var(--surf2)">'
       + '<label class="btn btn-p" style="cursor:pointer">Escoger archivos<input type="file" id="lnd-file" multiple accept="image/*,application/pdf,.pdf" onchange="lndElegir(this)" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden"></label>'
       + '<div style="font-size:11.5px;color:var(--ink3);margin-top:8px">o arrástralos hasta aquí · hasta ' + LND_MAX_ARCHIVOS + ' archivos · los de Word hay que guardarlos primero como PDF</div></div>')
@@ -478,5 +492,5 @@ function lndPintar(){
 
 if(typeof module !== 'undefined' && module.exports){
   module.exports = { LND_MAX_ARCHIVOS: LND_MAX_ARCHIVOS, LND_MAX_PDF: LND_MAX_PDF, LND_MAX_TOTAL: LND_MAX_TOTAL, LND_CAMPOS: LND_CAMPOS, lndEsc: lndEsc, lndTexto: lndTexto, lndMayus: lndMayus, lndPeso: lndPeso, lndTipoDe: lndTipoDe,
-    lndSumarArchivos: lndSumarArchivos, lndDatosValidos: lndDatosValidos, lndFormDe: lndFormDe, lndUsdConTasa: lndUsdConTasa, lndIngresoTxt: lndIngresoTxt, lndClienteDe: lndClienteDe, lndDocumentosDe: lndDocumentosDe };
+    lndSumarArchivos: lndSumarArchivos, lndDatosValidos: lndDatosValidos, lndFormDe: lndFormDe, lndUsdConTasa: lndUsdConTasa, lndIngresoTxt: lndIngresoTxt, lndClienteDe: lndClienteDe, lndDocumentosDe: lndDocumentosDe, lndUrlValida: lndUrlValida };
 }

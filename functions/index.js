@@ -182,7 +182,9 @@ async function quienEscribe(req) {
 
 // invoker 'public': Meta y el panel llaman sin credenciales de Google; la seguridad es la firma
 // de Meta (POST) y el token de Firebase del usuario (/equipo).
-exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, ANTHROPIC, IG_TOKEN, IG_CUENTA], memory: '512MiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
+// memory 1GiB (antes 512MiB): «Leer documentos» recibe hasta ~16 MB de archivos en un pedido y este mismo
+// servicio atiende los avisos de Meta; con 512 dos lecturas pesadas a la vez lo podían tumbar (revisión 28-nov-2026)
+exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, ANTHROPIC, IG_TOKEN, IG_CUENTA], memory: '1GiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
   if (req.method === 'GET') {
     const reto = meta.verificacion(req.query, sec(VERIFY));
     if (reto) return res.status(200).send(reto);
@@ -251,6 +253,8 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         const cfg = await cfgAsistente();
         if (!(cfg.topeDocsDia > 0)) return res.status(503).json({ error: expediente.MENSAJES.apagada, codigo: 'apagada' });
         const calidad = cfg.calidad.documentos, reservaQ = expediente.reservaDe(prep.resumen, calidad);
+        // si esta sola lectura ya no cabe en el tope del día, mañana tampoco va a caber: se dice eso, no «mañana vuelve»
+        if (reservaQ > cfg.topeDocsDia) return res.status(413).json({ error: expediente.MENSAJES.topeChico, codigo: 'topeChico' });
         const apartado0 = await reservarAI(dia, cfg.topeDocsDia, reservaQ, reservaQ, 'uso_docs');
         if (!apartado0.aparta) return res.status(429).json({ error: expediente.MENSAJES[apartado0.motivo], codigo: apartado0.motivo });
         reserva = apartado0.aparta;
@@ -264,7 +268,8 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         const cod = e.codigo || 'error';
         if (reserva || (e.gasto && e.gasto.llamadas)) await cerrarGastoAI(dia, reserva, e.gasto, 'uso_docs', 'documentos');
         reserva = 0;
-        logger.warn('documentos-fallo', { codigo: cod, ms: Date.now() - t0, error: String(e && e.message || e).slice(0, 160) });
+        // un error de entrada trae el nombre del archivo (que suele ser el del cliente): al registro va solo el código
+        logger.warn('documentos-fallo', { codigo: cod, ms: Date.now() - t0, error: cod === 'entrada' ? '' : String(e && e.message || e).slice(0, 160) });
         return res.status(cod === 'entrada' ? 400 : cod === 'grande' ? 413 : ['clave', 'saldo', 'ocupado', 'tiempo', 'red'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (expediente.MENSAJES[cod] || expediente.MENSAJES.error), codigo: cod });
       }
     }

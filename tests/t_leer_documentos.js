@@ -43,11 +43,21 @@ ok('un archivo dañado (no es base64) se rechaza', ['', 'abc', 'ab$d', 12, null]
 const ePdfGrande = falla(() => EX.preparar([{ nombre: 'g.pdf', b64: pdf(1, EX.MAX_PDF + 10) }])), eFotoGrande = falla(() => EX.preparar([{ nombre: 'g.jpg', b64: jpg(EX.MAX_IMAGEN + 10) }]));
 ok('un PDF de más de 10 MB o una foto de más de 4 MB no pasan', ePdfGrande && ePdfGrande.codigo === 'entrada' && /el máximo es 10,0 MB por PDF/.test(ePdfGrande.message) && eFotoGrande && /el máximo es 4,0 MB por foto/.test(eFotoGrande.message));
 const eTotal = falla(() => EX.preparar([1, 2, 3, 4, 5].map(i => ({ nombre: i + '.jpg', b64: jpg(3.9 * 1024 * 1024) }))));
-ok('...ni todos juntos por encima de 16 MB', eTotal && eTotal.codigo === 'entrada' && /juntos pesan más de 16,0 MB/.test(eTotal.message));
+ok('...ni todos juntos por encima de 12 MB', eTotal && eTotal.codigo === 'entrada' && /juntos pesan más de 12,0 MB/.test(eTotal.message) && EX.MAX_TOTAL === 12 * 1024 * 1024);
 const ePags = falla(() => EX.preparar([{ nombre: 'banco.pdf', b64: pdf(EX.MAX_PAGINAS + 1) }]));
 ok('un PDF de más de 40 páginas no pasa (suelen ser los estados de cuenta, que no hacen falta)', ePags && ePags.codigo === 'entrada' && /tiene 41 páginas/.test(ePags.message) && /estados de cuenta no hacen falta/.test(ePags.message) && !falla(() => EX.preparar([{ nombre: 'ok.pdf', b64: pdf(EX.MAX_PAGINAS) }])));
-ok('si las páginas de un PDF no se pueden contar, se calculan por el peso (para apartar del tope)', EX.preparar([{ nombre: 'c.pdf', b64: b64(Buffer.concat([Buffer.from('%PDF-1.7\n'), relleno(450 * 1024)])) }]).resumen.paginas === 4);
-ok('lo que se aparta del tope crece con las hojas y es más con la calidad máxima', EX.reservaDe({ paginas: 1 }, 'maxima') < EX.reservaDe({ paginas: 20 }, 'maxima') && EX.reservaDe({ paginas: 10 }, 'normal') < EX.reservaDe({ paginas: 10 }, 'maxima') && EX.reservaDe({ paginas: 40 }, 'maxima') <= 1.2 && EX.reservaDe(null) > 0);
+ok('si las páginas de un PDF no se pueden contar, se calculan por el peso, a lo alto (para apartar del tope)', EX.preparar([{ nombre: 'c.pdf', b64: b64(Buffer.concat([Buffer.from('%PDF-1.7\n'), relleno(450 * 1024)])) }]).resumen.paginas === 10);
+// Revisión independiente (28-nov-2026): los PDF de ahora guardan las páginas dentro de bloques comprimidos, como los
+// estados de cuenta que se bajan del banco: 300 páginas en 400 KB contaban como 3 y pasaban el máximo sin que se notara.
+const zlib = require('zlib');
+const pdfComprimido = n => { const z = zlib.deflateSync(Buffer.from('1 0 2 40 ' + '<</Type/Page/Parent 9 0 R>> '.repeat(n), 'latin1'));
+  return b64(Buffer.concat([Buffer.from('%PDF-1.7\n5 0 obj\n<< /Type /ObjStm /N ' + n + ' /First 10 /Filter /FlateDecode /Length ' + z.length + ' >>\nstream\r\n', 'latin1'), z, Buffer.from('\r\nendstream\nendobj\n<< /Type /Pages >>\n', 'latin1')])); };
+const eComp = falla(() => EX.preparar([{ nombre: 'banco.pdf', b64: pdfComprimido(300) }]));
+ok('las páginas guardadas en bloques comprimidos (los PDF del banco) también se cuentan: 300 páginas no pasan aunque pesen poco', EX.paginasPdf(Buffer.from(pdfComprimido(300), 'base64')) === 300 && eComp && eComp.codigo === 'entrada' && /tiene 300 páginas/.test(eComp.message)
+  && EX.preparar([{ nombre: 'ok.pdf', b64: pdfComprimido(12) }]).resumen.paginas === 12 && EX.paginasPdf(Buffer.from('%PDF-1.4 << /Type /P#61ge >> << /Type /Pages >>')) === 1);
+const eHojas = falla(() => EX.preparar([{ nombre: 'a.pdf', b64: pdf(35) }, { nombre: 'b.pdf', b64: pdf(26) }]));
+ok('entre TODOS los archivos de una lectura, 60 páginas como mucho (antes 12 PDF de 40 = 480 páginas)', eHojas && eHojas.codigo === 'entrada' && /más de 60 páginas/.test(eHojas.message) && EX.MAX_HOJAS === 60 && EX.preparar([{ nombre: 'a.pdf', b64: pdf(35) }, { nombre: 'b.pdf', b64: pdf(25) }]).resumen.paginas === 60);
+ok('lo que se aparta del tope crece con las hojas y es más con la calidad máxima; la lectura más grande posible no llega a US$ 2', EX.reservaDe({ paginas: 1 }, 'maxima') < EX.reservaDe({ paginas: 20 }, 'maxima') && EX.reservaDe({ paginas: 10 }, 'normal') < EX.reservaDe({ paginas: 10 }, 'maxima') && EX.reservaDe({ paginas: EX.MAX_HOJAS }, 'maxima') < 2 && EX.reservaDe(null) > 0);
 
 // ════════ 2. Lo que se le pide a Claude ════════
 const S0 = EX.SISTEMA;
@@ -73,6 +83,14 @@ const CRUDO = { documentos: ['cedula', 'rif', 'carta_residencia', 'referencia_pe
   referencias: [{ nombre: 'Ana Pérez', cedula: 'V-9.876.543', telefono: '0414-1234567' }, { nombre: 'Luis Díaz', cedula: 'E-81234567', telefono: '+1 305 555 1234' }, { nombre: 'Tercera', cedula: 'V-1111111', telefono: '' }],
   notas: ['El teléfono de la carta de residencia está borroso.'] };
 const L = EX.limpiar(CRUDO, '2026-11-28');
+// Revisión independiente (28-nov-2026): a la cédula se le quitaba todo lo que no fuera número, así que una marca de duda
+// desaparecía y quedaba una cédula más corta que parecía buena (y con esa se revisaba la lista negra).
+ok('una cédula con una marca de duda, un RIF en su casilla o una frase NO pasan como cédula: quedan vacías', ['V-12.345.6?8', 'V-1234567X', 'no se lee, quizas 1234567', 'V-12345678-9', 'J-40123456-7', 'V-123', '', null, 'V-12 345 67 8 9 0'].every(x => EX.cedulaEstricta(x) === '')
+  && EX.cedulaEstricta('v 12.345.678') === 'V-12345678' && EX.cedulaEstricta('CI: E-84123456') === 'E-84123456' && EX.cedulaEstricta('12345678') === 'V-12345678' && EX.cedulaEstricta('V-1.234.567') === 'V-1234567' && EX.cedulaEstricta('V-012345678') === 'V-12345678');
+ok('...y lo mismo el RIF y los teléfonos: con un «?» o una letra en medio, vacíos', EX.rifLimpio('V-1234567?8-9') === '' && EX.rifLimpio('V-12.345.678-9') === 'V-12345678-9' && EX.rifLimpio('RIF: J-40123456-7') === 'J-40123456-7'
+  && EX.telLimpio('0414-123456?7') === '' && EX.telLimpio('tel 04141234567') === '' && EX.telLimpio('+0414 1234567') === '+584141234567');
+const dudosa = EX.limpiar({ cliente: { nombre: 'Ana', cedula: 'V-12.345.6?8' }, referencias: [{ nombre: 'Luis', cedula: 'V-12345678-9', telefono: '0414-123456?7' }] });
+ok('...en la lectura quedan vacías Y con su aviso, para que la persona las mire en el papel', dudosa.cliente.cedula === '' && dudosa.referencias[0].cedula === '' && dudosa.referencias[0].telefono === '' && dudosa.notas.length === 3 && /No se anotó la cédula del cliente: «V-12\.345\.6\?8»/.test(dudosa.notas[0]));
 ok('la cédula y el RIF salen como los guarda el sistema', L.cliente.cedula === 'V-12345678' && L.cliente.rif === 'V-12345678-9' && L.referencias[0].cedula === 'V-9876543' && L.referencias[1].cedula === 'E-81234567');
 ok('los teléfonos salen como +58 y diez números; el de otro país, con su código', L.trabajo.telefono === '+582125551234' && L.referencias[0].telefono === '+584141234567' && L.referencias[1].telefono === '+13055551234'
   && EX.telLimpio('58 414 1234567') === '+584141234567' && EX.telLimpio('0058-414-1234567') === '+584141234567' && EX.telLimpio('4141234567') === '+584141234567');
@@ -107,7 +125,7 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   const c0 = A.pedidos[0].cuerpo;
   ok('la lectura va a Claude Opus 5.5 por defecto, con los documentos, las instrucciones y la herramienta estricta', A.pedidos.length === 1 && A.pedidos[0].url === 'https://api.anthropic.com/v1/messages' && c0.model === 'claude-opus-5-5' && c0.system === EX.SISTEMA
     && c0.tools.length === 1 && c0.tools[0].strict === true && c0.tool_choice.type === 'auto' && c0.messages.length === 1 && c0.messages[0].role === 'user' && c0.messages[0].content.length === 7 && c0.messages[0].content[3].type === 'document');
-  ok('...sin obligar la herramienta ni apagar el razonamiento (Opus 5.5 y Sonnet 5.5 lo rechazan), con esfuerzo medio y tope holgado', c0.tool_choice.type !== 'tool' && c0.tool_choice.type !== 'any' && !('thinking' in c0) && !('temperature' in c0) && c0.output_config.effort === 'medium' && c0.max_tokens === 8000);
+  ok('...sin obligar la herramienta ni apagar el razonamiento (Opus 5.5 y Sonnet 5.5 lo rechazan), con esfuerzo medio y tope holgado', c0.tool_choice.type !== 'tool' && c0.tool_choice.type !== 'any' && !('thinking' in c0) && !('temperature' in c0) && c0.output_config.effort === 'medium' && c0.max_tokens === 12000);
   ok('...y con el respaldo por si Claude se niega (otro modelo dentro de la misma llamada)', c0.fallbacks === 'default' && A.pedidos[0].headers['anthropic-beta'] === 'server-side-fallback-2026-07-01' && A.pedidos[0].headers['x-api-key'] === 'sk-prueba');
   ok('devuelve los datos ya limpios y lo que costó (con los precios de Opus)', r.datos.cliente.cedula === 'V-12345678' && r.datos.ingreso.mensual === 300 && r.modelo === 'claude-opus-5-5' && r.gasto.llamadas === 1 && Math.abs(r.gasto.costo - (40000 * 4 + 1500 * 20) / 1e6) < 1e-9 && cerebro.PRECIOS['claude-opus-5-5'].entrada === 4);
   A = api([{ status: 200, cuerpo: respuesta(CRUDO, { model: 'claude-sonnet-5-5' }) }]);
@@ -118,6 +136,24 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   r = await EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep);
   ok('si la API no acepta un extra (el respaldo, el esquema estricto o el esfuerzo), se quita ESE y se intenta otra vez', A.pedidos.length === 4 && !('fallbacks' in A.pedidos[1].cuerpo) && !A.pedidos[1].headers['anthropic-beta'] && A.pedidos[1].cuerpo.tools[0].strict === true
     && !('strict' in A.pedidos[2].cuerpo.tools[0]) && A.pedidos[2].cuerpo.output_config && !('output_config' in A.pedidos[3].cuerpo) && r.datos.cliente.cedula === 'V-12345678' && EX.HERRAMIENTA.strict === true);
+  A = api([{ status: 200, cuerpo: respuesta(CRUDO) }]); await EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep);
+  ok('...y lo que ya rechazó no se vuelve a mandar en la lectura siguiente (cada intento sube todos los documentos otra vez)', A.pedidos.length === 1 && !('fallbacks' in A.pedidos[0].cuerpo) && !A.pedidos[0].headers['anthropic-beta'] && !('strict' in A.pedidos[0].cuerpo.tools[0]) && !('output_config' in A.pedidos[0].cuerpo));
+  EX.olvidarRechazos();
+  // El respaldo: cada intento viene aparte y con el precio de su modelo
+  A = api([{ status: 200, cuerpo: respuesta(CRUDO, { model: 'claude-opus-5', usage: { input_tokens: 40000, output_tokens: 1500, iterations: [{ type: 'message', input_tokens: 1000, output_tokens: 0 }, { type: 'fallback_message', input_tokens: 40000, output_tokens: 1500 }] } }) }]);
+  r = await EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep);
+  ok('si actuó el respaldo, se anotan TODOS los intentos, cada uno con el precio de su modelo (antes solo el último, al precio del pedido)', r.modelo === 'claude-opus-5' && r.gasto.llamadas === 1 && Math.abs(r.gasto.costo - (1000 * 4 + 40000 * 5 + 1500 * 25) / 1e6) < 1e-9);
+  // Sin datos: un segundo intento
+  A = api([{ status: 200, cuerpo: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'El cliente es…' }], usage: { input_tokens: 40000, output_tokens: 200 } } }, { status: 200, cuerpo: respuesta(CRUDO) }]);
+  r = await EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep);
+  ok('si Claude contesta en texto sin anotar los datos, se le pide UNA vez más que los anote (con su respuesta delante)', A.pedidos.length === 2 && A.pedidos[1].cuerpo.messages.length === 3 && A.pedidos[1].cuerpo.messages[1].role === 'assistant' && /llama ahora a «anotar_expediente»/.test(A.pedidos[1].cuerpo.messages[2].content[0].text)
+    && r.datos.cliente.cedula === 'V-12345678' && r.gasto.llamadas === 2 && Math.abs(r.gasto.costo - (80000 * 4 + 1700 * 20) / 1e6) < 1e-9);
+  A = api([{ status: 200, cuerpo: respuesta(CRUDO, { stop_reason: 'max_tokens' }) }, { status: 200, cuerpo: respuesta(CRUDO) }]);
+  r = await EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep);
+  ok('...y si se cortó escribiendo, el segundo intento va con más espacio', A.pedidos.length === 2 && A.pedidos[1].cuerpo.max_tokens === 18000 && A.pedidos[1].cuerpo.messages.length === 1 && r.datos.cliente.cedula === 'V-12345678');
+  A = api([{ status: 200, cuerpo: respuesta(CRUDO, { stop_reason: 'max_tokens' }) }]);
+  let eT = await fallaA(() => EX.leer({ apiKey: 'k', fetchImpl: A.f, reloj: () => 0, plazo: 30000 }, prep));
+  ok('...pero sin tiempo para un segundo intento no se hace: se dice que no devolvió los datos', A.pedidos.length === 1 && eT && eT.codigo === 'sinDatos');
   A = api([e400('messages.0.content.3.document: PDF has too many pages, maximum of 600 pages')]);
   let e = await fallaA(() => EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep));
   ok('un 400 por otra cosa no se repite: si es por páginas o peso, se dice que es muy grande', A.pedidos.length === 1 && e && e.codigo === 'grande' && e.gasto.llamadas === 0);
@@ -133,7 +169,7 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   ok('cada falla de Claude sale con su palabra (clave, saldo, ocupado, muy grande, se negó, sin datos, tardó, sin red)', dados.join() === casos.map(c => c[1]).join());
   ok('...y cada palabra tiene su explicación sencilla para la persona', casos.every(c => typeof EX.MENSAJES[c[1]] === 'string' && EX.MENSAJES[c[1]].length > 20) && ['topeDia', 'enCurso', 'apagada', 'tope', 'permiso', 'error'].every(k => EX.MENSAJES[k]) && !/API|token|JSON|HTTP/.test(Object.values(EX.MENSAJES).join(' ')));
   A = api([{ status: 200, cuerpo: respuesta(CRUDO, { stop_reason: 'max_tokens' }) }]); e = await fallaA(() => EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep));
-  ok('lo que se gastó antes de una falla también se anota', e.gasto.llamadas === 1 && e.gasto.costo > 0);
+  ok('lo que se gastó antes de una falla también se anota (aquí, los dos intentos)', e.gasto.llamadas === 2 && e.gasto.costo > 0);
   A = api([Object.assign(new Error('aborted'), { name: 'AbortError' })]); e = await fallaA(() => EX.leer({ apiKey: 'k', fetchImpl: A.f }, prep));
   ok('...y si la llamada se corta por tardar, se anota lo más que pudo costar (Anthropic cobra lo que alcanzó a leer)', e.codigo === 'tiempo' && e.gasto.llamadas === 1 && Math.abs(e.gasto.costo - EX.reservaDe(prep.resumen)) < 1e-9);
   A = api([{ status: 200, cuerpo: respuesta(CRUDO) }]);
@@ -160,6 +196,9 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
     && !/uso_docs/.test(src('firestore.rules')) && /match \/\{document=\*\*\} \{ allow read, write: if false; \}/.test(src('firestore.rules')));
   ok('...lo gastado se anota ANTES de responder, también cuando falla, y aparte («documentos») para verlo por separado', /await cerrarGastoAI\(dia, apartado, r\.gasto, 'uso_docs', 'documentos'\);/.test(rama) && rama.indexOf("await cerrarGastoAI(dia, apartado, r.gasto, 'uso_docs', 'documentos')") < rama.indexOf('res.status(200)')
     && /if \(reserva \|\| \(e\.gasto && e\.gasto\.llamadas\)\) await cerrarGastoAI\(dia, reserva, e\.gasto, 'uso_docs', 'documentos'\)/.test(rama) && /area === 'documentos' \? 'documentos'/.test(idx));
+  ok('...un error de entrada trae el nombre del archivo (suele ser el del cliente): al registro va solo el código (revisión 28-nov)', /logger\.warn\('documentos-fallo', \{ codigo: cod, ms: Date\.now\(\) - t0, error: cod === 'entrada' \? '' : String\(e && e\.message \|\| e\)\.slice\(0, 160\) \}\)/.test(rama) && (rama.match(/logger\.[a-z]+\(/g) || []).length === 2);
+  ok('...si una sola lectura no cabe en el tope del día, no se dice «mañana vuelve a funcionar»: se pide subir menos páginas', /if \(reservaQ > cfg\.topeDocsDia\) return res\.status\(413\)\.json\(\{ error: expediente\.MENSAJES\.topeChico, codigo: 'topeChico' \}\)/.test(rama) && rama.indexOf('reservaQ > cfg.topeDocsDia') < rama.indexOf('reservarAI(') && /demasiadas páginas para el tope de gasto diario/.test(EX.MENSAJES.topeChico));
+  ok('...y el servicio (el mismo que atiende a Meta) tiene memoria para recibir los archivos', /exports\.whatsappWebhook = onRequest\(\{[^}]*memory: '1GiB', timeoutSeconds: 120/.test(idx));
   ok('...en el registro del servidor solo van cuentas: ni nombres, ni cédulas, ni lo leído', /logger\.info\('documentos', \{ ms: [^}]*archivos: prep\.resumen\.archivos, hojas: [^}]*modelo: r\.modelo, costo \}\)/.test(rama) && !/logger\.[a-z]+\([^)]*(datos|nombre|cedula|b64)/.test(rama));
   ok('...y no guarda nada: ni los archivos ni los datos (ni en la base ni en el almacén)', !/storage|subir\(|\.collection\(|\.set\(|\.add\(/i.test(rama) && /return res\.status\(200\)\.json\(\{ ok: true, datos: r\.datos, costo \}\)/.test(rama));
   ok('...los errores salen con su explicación y un número que el panel entiende', /cod === 'entrada' \? 400 : cod === 'grande' \? 413/.test(rama) && /error: cod === 'entrada' \? e\.message : \(expediente\.MENSAJES\[cod\] \|\| expediente\.MENSAJES\.error\)/.test(rama));
@@ -175,7 +214,7 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   sum = LD.lndSumarArchivos(sum.lista, Array.from({ length: 12 }, (_, i) => F('f' + i + '.jpg', 1000)), sum.sec);
   ok('...12 archivos como mucho, y el mismo dos veces no se repite', sum.lista.length === 12 && sum.errores.length === 2 && /el máximo es 12 archivos/.test(sum.errores[0]) && new Set(sum.lista.map(a => a.id)).size === 12);
   sum = LD.lndSumarArchivos([], [F('a.pdf', 9e6), F('b.pdf', 9e6)], 0);
-  ok('...y entre todos no pueden pasar de 15 MB (una foto cuenta por lo que pesa ya achicada)', sum.lista.length === 1 && /todos juntos pasarían de 15,0 MB/.test(sum.errores[0]) && LD.lndSumarArchivos([], Array.from({ length: 10 }, (_, i) => F(i + '.jpg', 8e6)), 0).lista.length === 10);
+  ok('...y entre todos no pueden pasar de 11 MB (una foto cuenta por lo que pesa ya achicada)', sum.lista.length === 1 && /todos juntos pasarían de 11,0 MB/.test(sum.errores[0]) && LD.lndSumarArchivos([], Array.from({ length: 10 }, (_, i) => F(i + '.jpg', 8e6)), 0).lista.length === 10);
   const form = LD.lndFormDe(L);
   ok('las casillas salen como escribe el sistema: en MAYÚSCULAS y sin tildes (la Ñ se queda)', form.nombre === 'JOSE MARIA PEÑA B' && form.ciudad === 'CARACAS' && form.direccion === 'AV. BOLIVAR, EDIF. LOS PINOS, PISO 3, APTO 3-A' && form.empresa === 'INVERSIONES EL SOL, C.A.' && form.cargo === 'VENDEDOR' && form.r1n === 'ANA PEREZ' && form.r2n === 'LUIS DIAZ');
   ok('...con la cédula, el RIF, la fecha y los teléfonos tal como salieron del servidor', form.cedula === 'V-12345678' && form.rif === 'V-12345678-9' && form.fecha_nacimiento === '1990-05-17' && form.tel_trabajo === '+582125551234' && form.r1ci === 'V-9876543' && form.r1t === '+584141234567' && form.r2t === '+13055551234');
@@ -233,7 +272,7 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   ok('quien no tiene el permiso «Lista negra» no ve el módulo ni la pestaña', /solo Verificación y los administradores/.test(String(ctx.PG.listanegra())) && !/Leer documentos/.test(String(ctx.PG.listanegra())));
   como('Empleado', ['dash', 'clientes', 'listanegra']); reinicia();
   let h = dentro('_lnCuerpoHtml()');
-  ok('al abrirla explica qué subir, que acepta PDF o fotos y que no se guarda nada', /id="lnd-raiz"/.test(h) && /cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas/.test(h) && /PDF o fotos/.test(h) && /No se guarda nada/.test(h)
+  ok('al abrirla explica qué subir, que acepta PDF o fotos y que no se guarda nada', /id="lnd-raiz"/.test(h) && /cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas/.test(h) && /PDF o fotos/.test(h) && /Aquí no se guarda nada/.test(h) && /Se envían a Claude/.test(h)
     && /<input type="file" id="lnd-file" multiple accept="image\/\*,application\/pdf,\.pdf" onchange="lndElegir\(this\)"/.test(h) && /los de Word hay que guardarlos primero como PDF/.test(h) && !/Leer documentos<\/button>/.test(h));
   ctx.lndAgregar([F('cedula <img src=x onerror=alert(1)>.jpg', 2e6, 'image/jpeg'), F('expediente.pdf', 3e6, 'application/pdf'), F('carta.doc', 3e4, 'application/msword')]);
   h = dentro('lndHtml()');
@@ -270,6 +309,17 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   const cas = k => { const e = elemento('lnd_' + k); e.dataset.k = k; return e; };
   let el = cas('r1ci'); el.value = 'V-5555555'; ctx.db = baseFalsa({}); ctx.lndCampoListo(el); await vueltas();
   ok('al corregir una cédula o un teléfono se vuelve a revisar en la lista negra', dentro('_lnd.form.r1ci') === 'V-5555555' && /Referencia 1 — cédula 5555555: <span[^>]*>no aparece/.test(els['lnd-rev'].innerHTML) && !/Hay 1 coincidencia/.test(els['lnd-rev'].innerHTML));
+  // Revisión independiente (28-nov-2026): cédula A ya revisada → la cambian a B (consulta en camino) → la devuelven a A.
+  // Al llegar la respuesta de B se pintaba «B: APARECE» con A en la casilla (o al revés: «no aparece» con una que sí está).
+  const pend = []; ctx.db = { collection: n => ({ doc: id => ({ get: () => new Promise(res => pend.push(() => res({ exists: n === 'listaNegraIndice' && id === 'M-C7000001', id, data: () => ({}) }))) }) }) };
+  el = cas('r1ci'); el.value = 'V-7000001'; ctx.lndCampoListo(el); await vueltas(3);
+  const enCamino = dentro('_lnd.revisando') !== '' && pend.length > 0;
+  el.value = 'V-5555555'; ctx.lndCampoListo(el);
+  for (let i = 0; i < 4; i++) { pend.splice(0).forEach(f => f()); await vueltas(5); }
+  ok('si cambian una cédula y la devuelven antes de que llegue la consulta, la respuesta vieja NO se pinta', enCamino && dentro('_lnd.revisando') === '' && dentro('_lnd.form.r1ci') === 'V-5555555' && /cédula 5555555: <span[^>]*>no aparece/.test(els['lnd-rev'].innerHTML) && !/7000001/.test(els['lnd-rev'].innerHTML));
+  ctx.db = baseFalsa({});
+  ok('el redibujo general del panel (cuando otro empleado guarda algo) no toca «Leer documentos» mientras se corrige', /if\(S\.page==='listanegra' && typeof _ln!=='undefined' && _ln && _ln\.tab==='docs'\) return;/.test(src('assets/pagasi-app.js')) && src('assets/pagasi-app.js').indexOf("_ln.tab==='docs') return;") < src('assets/pagasi-app.js').indexOf('window._rtRenderizando = true;'));
+  ok('...y una cédula o un teléfono se revisan también mientras se escriben (con una pausa), no solo al salir de la casilla', /if\(LND_REVISABLES\[k\]\)\{ if\(_lnd\.pausa\) clearTimeout\(_lnd\.pausa\); _lnd\.pausa = setTimeout\(function\(\)\{ _lnd\.pausa = null; lndRevisar\(\); \}, LND_REVISAR_MS\); \}/.test(src('logic/lista-negra-docs.js')));
   el = cas('nombre'); el.value = ''; ctx.lndCampo(el);
   ok('una casilla vacía se marca en amarillo, y al llenarla se quita', dentro('_lnd.form.nombre') === '' && el.style.borderColor === '#F59E0B' && (el.value = 'ANA PEREZ', ctx.lndCampo(el), el.style.borderColor === '' && dentro('_lnd.form.nombre') === 'ANA PEREZ'));
   el = cas('inventada'); el.value = 'x'; ctx.lndCampo(el); ok('una casilla que no es de la lista no entra', !('inventada' in dentro('_lnd.form')));
@@ -321,6 +371,10 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   ok('...y sin explicación, una frase sencilla según el caso (sin sesión, sin permiso, muy pesado, otra cosa)', await probar({ status: 401, cuerpo: {} }, /Sin sesión: vuelve a entrar al sistema/) && await probar({ status: 403, cuerpo: {} }, /solo para Verificación y los administradores/) && await probar({ status: 413, cuerpo: {} }, /Los archivos pesan demasiado/)
     && await probar({ status: 500, cuerpo: {} }, /No se pudieron leer los documentos esta vez/) && await probar({ status: 200, cuerpo: { ok: true } }, /No se pudieron leer los documentos esta vez/) && await probar({ status: 200, cuerpo: { ok: true, datos: 'x' } }, /No se pudieron leer/));
   reinicia(); ctx.lndAgregar([F('a.pdf', 1e5, 'application/pdf')]); ctx.fetch = () => Promise.reject(new TypeError('Failed to fetch')); await ctx.lndLeer(); await vueltas();
+  ok('los documentos solo van al servidor de Pagasi: una dirección guardada que no sea de Google o de esta misma página no se usa', LD.lndUrlValida('/equipo-falso') && LD.lndUrlValida('https://pagasi-webhook-5ao0p23z.ue.gateway.dev/equipo') && LD.lndUrlValida('https://x-abc-ue.a.run.app/equipo')
+    && ['https://malo.example.com/equipo', 'http://pagasi-webhook-5ao0p23z.ue.gateway.dev/equipo', '//malo.example.com/x', 'https://gateway.dev.malo.com/equipo', 'javascript:alert(1)', '', null, 5].every(u => !LD.lndUrlValida(u))
+    && (ctx._waCfg = { urlEquipo: 'https://malo.example.com/equipo' }, /pagasi-webhook-5ao0p23z\.ue\.gateway\.dev\/equipo$/.test(dentro('_lndUrl()'))) && (ctx._waCfg = { urlEquipo: '/equipo-falso' }, dentro('_lndUrl()') === '/equipo-falso'));
+  ctx._waCfg = null;
   ok('sin internet lo dice en sencillo', /No hay conexión con el servidor/.test(dentro('lndHtml()')));
   reinicia(); ctx.lndAgregar([F('IMG_22.heic', 2e6, 'image/heic')]); ctx._lndAchicar = () => Promise.reject(new Error('el navegador no pudo abrir la foto')); let llamo = 0; ctx.fetch = () => { llamo++; return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }); };
   await ctx.lndLeer(); await vueltas();
@@ -348,6 +402,8 @@ const e400 = msg => ({ status: 400, cuerpo: { type: 'error', error: { type: 'inv
   como('Empleado', ['dash', 'clientes', 'listanegra']); await ctx.lndLeer().catch(() => {}); reinicia(); ctx.lndAgregar([F('a.pdf', 1e5, 'application/pdf')]); await ctx.lndLeer(); await vueltas();
   ok('al cerrar sesión no queda nada de lo leído en la pestaña', dentro('_lnd.datos') !== null && (ctx.lndOlvidar(), dentro('_lnd.datos') === null && dentro('_lnd.archivos.length') === 0) && /try \{ if\(typeof lndOlvidar === 'function'\) lndOlvidar\(\); \} catch\(e\)\{\}/.test(src('assets/pagasi-app.js'))
     && !/localStorage|sessionStorage/.test(src('logic/lista-negra-docs.js')));
+  como('Empleado', ['dash', 'clientes', 'listanegra']); reinicia(); ctx.lndAgregar([F('cedula de fulano.pdf', 1e5, 'application/pdf')]); como('Gerente', ['listanegra', 'clientes']);
+  ok('...ni los archivos que la otra persona había escogido', !/cedula de fulano/.test(dentro('lndHtml()')) && dentro('_lnd.archivos.length') === 0);
   en18(); como('Administrador');
   ok('en PAGASI 18 (que no vende) el módulo no aparece, así que la pestaña tampoco', /solo Verificación y los administradores/.test(String(ctx.PG.listanegra())));
   en26();

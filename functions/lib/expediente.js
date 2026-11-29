@@ -12,6 +12,7 @@
    No se guarda nada: ni los archivos ni los datos. El panel los muestra para que la persona los revise y,
    si quiere, los pase a «Nuevo cliente». Lo que gasta queda en config/asistenteUso (dias.{fecha}.documentos). */
 'use strict';
+const zlib = require('zlib');
 const cerebro = require('./cerebro');
 
 const URL = 'https://api.anthropic.com/v1/messages';
@@ -22,8 +23,8 @@ const BETA_RESPALDO = 'server-side-fallback-2026-07-01';
 // Por defecto la máxima: aquí un número mal leído termina en la ficha de un cliente.
 // tope = max_tokens: cuenta el razonamiento Y la respuesta.
 const CALIDADES = {
-  normal: { modelo: 'claude-sonnet-5-5', tope: 8000, esfuerzo: 'medium' },
-  maxima: { modelo: 'claude-opus-5-5', tope: 8000, esfuerzo: 'medium' }
+  normal: { modelo: 'claude-sonnet-5-5', tope: 12000, esfuerzo: 'medium' },
+  maxima: { modelo: 'claude-opus-5-5', tope: 12000, esfuerzo: 'medium' }
 };
 const CALIDAD_DEFECTO = 'maxima';
 const calidadDe = c => CALIDADES[c] || CALIDADES[CALIDAD_DEFECTO];
@@ -32,8 +33,10 @@ const MB = 1024 * 1024;
 const MAX_ARCHIVOS = 12;
 const MAX_PDF = 10 * MB;          // cada PDF
 const MAX_IMAGEN = 4 * MB;        // cada foto (el panel las manda achicadas, pesan mucho menos)
-const MAX_TOTAL = 16 * MB;        // todos juntos (la API de Claude recibe hasta 32 MB por pedido, ya en base64)
-const MAX_PAGINAS = 40;           // de un PDF, cuando se pueden contar
+const MAX_TOTAL = 12 * MB;        // todos juntos (la API de Claude recibe hasta 32 MB por pedido, ya en base64; y este
+                                  // servidor es el mismo que atiende WhatsApp e Instagram: no se le carga de más)
+const MAX_PAGINAS = 40;           // de un PDF
+const MAX_HOJAS = 60;             // entre todos los archivos de una lectura (cada foto cuenta una)
 const PLAZO_MS = 100 * 1000;      // todo el pedido, desde que entra al servidor: la puerta pública corta a los 120 s
 const MIN_MS = 15 * 1000;         // con menos que esto ya no se llama a Claude
 const TOKENS_POR_HOJA = 6000;     // lo más que puede pesar una hoja o una foto (para apartar del tope diario)
@@ -126,6 +129,7 @@ const MENSAJES = {
   negado: 'Claude no quiso leer estos documentos. Revisa que sean los papeles del cliente y prueba otra vez.',
   sinDatos: 'Claude no devolvió los datos esta vez. Prueba otra vez.',
   topeDia: 'Ya se llegó al tope de gasto de hoy para leer documentos. Mañana vuelve a funcionar.',
+  topeChico: 'Estos documentos tienen demasiadas páginas para el tope de gasto diario. Sube menos páginas, o pide que suban el tope.',
   enCurso: 'Se están leyendo otros documentos y el tope de gasto de hoy está casi lleno. Prueba otra vez en un minuto.',
   apagada: 'La lectura de documentos está apagada por ahora (el tope de gasto diario está en 0).',
   tope: 'Muchas lecturas seguidas: espera unos minutos.',
@@ -144,11 +148,27 @@ function tipoReal(cabeza) {
   if (cabeza.toString('latin1').indexOf('%PDF-') > -1) return 'application/pdf';     // algunos PDF traen basura antes
   return '';
 }
-// Cuántas páginas tiene un PDF, a ojo (0 = no se pudo contar: viene comprimido por dentro)
+// Cuántas páginas tiene un PDF (0 = no se pudo contar). Los PDF de ahora guardan las páginas dentro de bloques
+// comprimidos (ObjStm), como los estados de cuenta que se bajan del banco: se descomprimen, con tope, para
+// contarlas igual (revisión del 28-nov-2026: 300 páginas en 400 KB contaban como 3).
+function _contarPaginas(txt) {
+  const t = txt.indexOf('#') > -1 ? txt.replace(/#([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))) : txt;
+  let n = 0; const re = /\/Type\s*\/Page(?![a-zA-Z])/g;
+  while (re.exec(t) && n < 5000) n++;
+  return n;
+}
 function paginasPdf(bytes) {
-  const s = bytes.toString('latin1'); let n = 0, i = 0;
-  const re = /\/Type\s*\/Page(?![a-zA-Z])/g;
-  while (re.exec(s) && ++i < 5000) n++;
+  const s = bytes.toString('latin1');
+  let n = _contarPaginas(s), m, vistos = 0, inflado = 0;
+  const re = /\/Type\s*\/ObjStm/g;
+  while ((m = re.exec(s)) && vistos++ < 500 && inflado < 64 * MB) {
+    let a = s.indexOf('stream', m.index); if (a < 0) break;
+    a += 6; if (s.charCodeAt(a) === 13) a++; if (s.charCodeAt(a) === 10) a++;
+    const fin = s.indexOf('endstream', a); if (fin < 0) break;
+    try { const d = zlib.inflateSync(bytes.subarray(a, fin), { maxOutputLength: 8 * MB }); inflado += d.length; n += _contarPaginas(d.toString('latin1')); }
+    catch (e) { /* no es Flate, viene cifrado o pasa del tope: ese bloque no se cuenta */ }
+    re.lastIndex = fin;
+  }
   return n;
 }
 const nombreLimpio = v => String(v == null ? '' : v).replace(/[^\w .\-()áéíóúñÁÉÍÓÚÑ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -173,8 +193,10 @@ function preparar(archivos) {
     if (pdf) {
       const pags = paginasPdf(Buffer.from(b64, 'base64'));
       if (pags > MAX_PAGINAS) throw error('«' + nombre + '» tiene ' + pags + ' páginas: el máximo es ' + MAX_PAGINAS + '. Sube solo las páginas de los documentos (los estados de cuenta no hacen falta).', 'entrada');
-      resumen.pdf++; resumen.paginas += pags || Math.min(MAX_PAGINAS, Math.max(1, Math.ceil(bytes / (150 * 1024))));
+      // si no se pudieron contar, se calculan por el peso (a lo alto: una hoja de solo texto pesa poco)
+      resumen.pdf++; resumen.paginas += pags || Math.min(MAX_PAGINAS, Math.max(1, Math.ceil(bytes / (50 * 1024))));
     } else { resumen.imagenes++; resumen.paginas++; }
+    if (resumen.paginas > MAX_HOJAS) throw error('Entre todos los archivos hay más de ' + MAX_HOJAS + ' páginas: es el máximo por lectura. Sube solo las páginas de los documentos (los estados de cuenta no hacen falta).', 'entrada');
     resumen.archivos++;
     bloques.push({ type: 'text', text: 'Archivo ' + (i + 1) + ': ' + nombre });
     bloques.push(pdf ? { type: 'document', source: { type: 'base64', media_type: tipo, data: b64 } } : { type: 'image', source: { type: 'base64', media_type: tipo, data: b64 } });
@@ -191,9 +213,21 @@ function reservaDe(resumen, calidad) {
 
 // ── Limpiar lo que devuelve Claude (a mano: lo que no cuadra, vacío) ─────────
 const texto = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F<>`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
+// Solo pasa una cédula escrita completa y sin dudas: V o E (sin letra, V) y de 6 a 8 números, con puntos o espacios
+// de separador. Lo demás queda vacío: «V-12.345.6?8», un RIF en la casilla de la cédula, «no se lee, quizás…»
+// (revisión del 28-nov-2026: antes se le quitaba todo lo que no fuera número y pasaba como una cédula buena).
+function cedulaEstricta(v) {
+  const s = String(v == null ? '' : v).toUpperCase().replace(/^\s*C\.?\s*I\.?\s*[:.]?\s*/, '').trim();
+  const m = /^([VE])?[\s.\-]*(\d{1,3}(?:[.\s]?\d{3}){1,2}|\d{6,8})$/.exec(s);
+  if (!m) return '';
+  const d = m[2].replace(/\D/g, '').replace(/^0+/, '');
+  return (d.length >= 6 && d.length <= 8) ? (m[1] || 'V') + '-' + d : '';
+}
+// El RIF: su letra, 8 números y el número final; con cualquier otra marca en medio, vacío
 function rifLimpio(v) {
-  const m = /^([VEJGPC])(\d{9})$/.exec(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-  return m ? m[1] + '-' + m[2].slice(0, 8) + '-' + m[2].slice(8) : '';
+  const s = String(v == null ? '' : v).toUpperCase().replace(/^\s*R\.?\s*I\.?\s*F\.?\s*[:.]?\s*/, '').trim();
+  const m = /^([VEJGPC])[\s.\-]*((?:\d[\s.]?){7}\d)[\s.\-]*(\d)$/.exec(s);
+  return m ? m[1] + '-' + m[2].replace(/\D/g, '') + '-' + m[3] : '';
 }
 function fechaLimpia(v, hoy) {
   const s = String(v || '').trim();
@@ -202,11 +236,13 @@ function fechaLimpia(v, hoy) {
   if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) return '';
   return (s >= '1900-01-01' && s <= String(hoy || new Date().toISOString().slice(0, 10))) ? s : '';
 }
-// +58 y los 10 números; si es de otro país, + y lo que traiga; lo incompleto, vacío
+// +58 y los 10 números; si es de otro país, + y lo que traiga; lo incompleto o con una marca de duda, vacío
 function telLimpio(v) {
-  const s = String(v || '').trim(); let d = s.replace(/\D/g, '');
+  const s = String(v == null ? '' : v).trim();
+  if (/[^\d\s+\-.()\/]/.test(s)) return '';                    // una letra, un «?»…: no es un teléfono leído con claridad
+  let d = s.replace(/\D/g, '');
   if (!d) return '';
-  if (s.charAt(0) === '+' && d.slice(0, 2) !== '58') return (d.length >= 8 && d.length <= 15) ? '+' + d : '';
+  if (s.charAt(0) === '+' && /^[1-9]/.test(d) && d.slice(0, 2) !== '58') return (d.length >= 8 && d.length <= 15) ? '+' + d : '';
   if (d.slice(0, 4) === '0058') d = d.slice(4);
   else if (d.slice(0, 2) === '58' && d.length === 12) d = d.slice(2);
   else if (d.charAt(0) === '0' && d.length === 11) d = d.slice(1);
@@ -223,11 +259,11 @@ function limpiar(x, hoy) {
   (Array.isArray(x.documentos) ? x.documentos : []).slice(0, 40).forEach(k => { if (Object.prototype.hasOwnProperty.call(documentos, k)) documentos[k]++; });
   const monto = typeof t.ingreso_monto === 'number' && isFinite(t.ingreso_monto) && t.ingreso_monto > 0 && t.ingreso_monto < 1e12 ? Math.round(t.ingreso_monto * 100) / 100 : 0;
   const moneda = MONEDAS.includes(t.ingreso_moneda) ? t.ingreso_moneda : '', periodo = Object.prototype.hasOwnProperty.call(PERIODOS, t.ingreso_periodo) ? t.ingreso_periodo : '';
-  const cliente = { nombre: texto(c.nombre, 80), cedula: con(cerebro.cedulaLimpia(c.cedula), c.cedula, 'la cédula del cliente'), rif: con(rifLimpio(c.rif), c.rif, 'el RIF'),
+  const cliente = { nombre: texto(c.nombre, 80), cedula: con(cedulaEstricta(c.cedula), c.cedula, 'la cédula del cliente'), rif: con(rifLimpio(c.rif), c.rif, 'el RIF'),
     fecha_nacimiento: con(fechaLimpia(c.fecha_nacimiento, hoy), c.fecha_nacimiento, 'la fecha de nacimiento'), ciudad: texto(c.ciudad, 60), direccion: texto(c.direccion, 240) };
   const trabajo = { empresa: texto(t.empresa, 100), cargo: texto(t.cargo, 80), direccion: texto(t.direccion, 200), telefono: con(telLimpio(t.telefono), t.telefono, 'el teléfono del trabajo') };
   const referencias = (Array.isArray(x.referencias) ? x.referencias : []).filter(r => r && typeof r === 'object').slice(0, 2).map((r, i) => ({
-    nombre: texto(r.nombre, 80), cedula: con(cerebro.cedulaLimpia(r.cedula), r.cedula, 'la cédula de la referencia ' + (i + 1)), telefono: con(telLimpio(r.telefono), r.telefono, 'el teléfono de la referencia ' + (i + 1))
+    nombre: texto(r.nombre, 80), cedula: con(cedulaEstricta(r.cedula), r.cedula, 'la cédula de la referencia ' + (i + 1)), telefono: con(telLimpio(r.telefono), r.telefono, 'el teléfono de la referencia ' + (i + 1))
   }));
   while (referencias.length < 2) referencias.push({ nombre: '', cedula: '', telefono: '' });
   const notas = (Array.isArray(x.notas) ? x.notas : []).map(n => texto(n, 220)).filter(Boolean).slice(0, 6);
@@ -242,6 +278,19 @@ function limpiar(x, hoy) {
 }
 
 // ── La llamada a Claude ──────────────────────────────────────────────────────
+// Lo que cobra cada modelo (dólares por millón de tokens). Los de cerebro.js y, por si el respaldo cae en otro
+// modelo, los de esos; un modelo que no esté aquí se anota con el precio más caro de la lista.
+const PRECIOS = Object.assign({ 'claude-opus-5': { entrada: 5, salida: 25 }, 'claude-opus-4-8': { entrada: 5, salida: 25 }, 'claude-sonnet-5': { entrada: 2, salida: 10 } }, cerebro.PRECIOS);
+function sumarUso(gasto, uso, pedido, servido) {
+  const uno = (u, modelo) => { const p = PRECIOS[modelo] || PRECIOS['claude-opus-5']; const e = (+u.input_tokens || 0) + (+u.cache_read_input_tokens || 0) + (+u.cache_creation_input_tokens || 0), o = +u.output_tokens || 0;
+    gasto.entrada += e; gasto.salida += o; gasto.costo += (e * p.entrada + o * p.salida) / 1e6; };
+  gasto.llamadas++;
+  // Con el respaldo, cada intento viene aparte en usage.iterations y el de arriba es solo el último: se suman todos,
+  // cada uno con el precio de su modelo (revisión del 28-nov-2026: antes solo se anotaba el último, al precio del pedido)
+  const its = Array.isArray(uso.iterations) ? uso.iterations.filter(x => x && typeof x === 'object' && (x.input_tokens != null || x.output_tokens != null)) : [];
+  if (its.length) its.forEach(x => uno(x, typeof x.model === 'string' ? x.model : (x.type === 'fallback_message' ? servido : pedido)));
+  else uno(uso, servido || pedido);
+}
 async function llamar(f, apiKey, cuerpo, beta, gasto, ms) {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const reloj = ctl ? setTimeout(() => ctl.abort(), Math.max(1000, ms)) : null;
@@ -250,7 +299,7 @@ async function llamar(f, apiKey, cuerpo, beta, gasto, ms) {
     if (beta) headers['anthropic-beta'] = beta;
     const r = await f(URL, { method: 'POST', headers, body: JSON.stringify(cuerpo), signal: ctl ? ctl.signal : undefined });
     const j = await r.json().catch(() => ({}));
-    if (gasto && j && j.usage) cerebro.sumarUso(gasto, j.usage, cuerpo.model);
+    if (gasto && j && j.usage) sumarUso(gasto, j.usage, cuerpo.model, typeof j.model === 'string' ? j.model : cuerpo.model);
     return { ok: r.ok, status: r.status, j };
   } catch (e) {
     const corte = !!(e && e.name === 'AbortError');
@@ -269,34 +318,57 @@ function errorClaude(r) {
   return error(msg || ('Claude respondió ' + r.status), codigo);
 }
 
+// Los extras que esta versión de la API ya rechazó una vez: no se vuelven a mandar (cada intento sube todos los
+// documentos otra vez). Se olvida cuando la instancia se reinicia.
+const _rechazados = { fallbacks: false, strict: false, effort: false };
+const olvidarRechazos = () => { _rechazados.fallbacks = _rechazados.strict = _rechazados.effort = false; };
+const SEGUNDA_MS = 40 * 1000;     // con menos tiempo que esto no se hace el segundo intento
+
 // deps: { apiKey, fetchImpl, calidad, plazo (hora límite en ms), reloj, hoy }
 // prep: lo que devuelve preparar(). Devuelve { datos, gasto, modelo }.
 async function leer(deps, prep) {
   if (!deps.apiKey || deps.apiKey === 'pendiente') throw error('Falta la clave de Claude', 'clave');
   const reloj = deps.reloj || (() => Date.now()), plazo = deps.plazo || (reloj() + PLAZO_MS), f = deps.fetchImpl || fetch, q = calidadDe(deps.calidad);
   const gasto = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
+  const sinEstricto = Object.assign({}, HERRAMIENTA); delete sinEstricto.strict;
   try {
-    const cuerpo = { model: q.modelo, max_tokens: q.tope, system: SISTEMA, tools: [HERRAMIENTA], tool_choice: { type: 'auto' }, output_config: { effort: q.esfuerzo }, fallbacks: 'default', messages: [{ role: 'user', content: prep.bloques }] };
-    let beta = BETA_RESPALDO, r = null;
-    // Si esta versión de la API no acepta alguno de los extras (el respaldo, el esquema estricto o el esfuerzo),
-    // se quita ese y se intenta otra vez: un 400 no se cobra
-    for (let intento = 0; intento < 4; intento++) {
-      if (plazo - reloj() < MIN_MS) throw error('No quedó tiempo para leer', 'tiempo');
-      r = await llamar(f, deps.apiKey, cuerpo, beta, gasto, plazo - reloj() - 2000);
-      if (r.ok || r.status !== 400) break;
-      const m = String(r.j && r.j.error && r.j.error.message || '');
-      if (cuerpo.fallbacks && /fallback|anthropic-beta|beta/i.test(m)) { delete cuerpo.fallbacks; beta = ''; continue; }
-      if (cuerpo.tools[0].strict && /strict|schema|additionalProperties/i.test(m)) { cuerpo.tools = [Object.assign({}, HERRAMIENTA, { strict: undefined })]; continue; }
-      if (cuerpo.output_config && /effort|output_config/i.test(m)) { delete cuerpo.output_config; continue; }
-      break;
-    }
-    if (!r.ok) throw errorClaude(r);
-    const j = r.j || {};
+    const cuerpo = { model: q.modelo, max_tokens: q.tope, system: SISTEMA, tools: [_rechazados.strict ? sinEstricto : HERRAMIENTA], tool_choice: { type: 'auto' }, messages: [{ role: 'user', content: prep.bloques }] };
+    if (!_rechazados.effort) cuerpo.output_config = { effort: q.esfuerzo };
+    if (!_rechazados.fallbacks) cuerpo.fallbacks = 'default';
+    // Una llamada. Si esta versión de la API no acepta alguno de los extras (el respaldo, el esquema estricto o el
+    // esfuerzo), se quita ESE y se intenta otra vez: un 400 no se cobra.
+    const pedir = async () => {
+      let r = null;
+      for (let intento = 0; intento < 4; intento++) {
+        if (plazo - reloj() < MIN_MS) throw error('No quedó tiempo para leer', 'tiempo');
+        r = await llamar(f, deps.apiKey, cuerpo, cuerpo.fallbacks ? BETA_RESPALDO : '', gasto, plazo - reloj() - 2000);
+        if (r.ok || r.status !== 400) break;
+        const m = String(r.j && r.j.error && r.j.error.message || '');
+        if (cuerpo.fallbacks && /fallback|anthropic-beta|beta/i.test(m)) { delete cuerpo.fallbacks; _rechazados.fallbacks = true; continue; }
+        if (cuerpo.tools[0].strict && /strict|schema|additionalProperties/i.test(m)) { cuerpo.tools = [sinEstricto]; _rechazados.strict = true; continue; }
+        if (cuerpo.output_config && /effort|output_config/i.test(m)) { delete cuerpo.output_config; _rechazados.effort = true; continue; }
+        break;
+      }
+      if (!r.ok) throw errorClaude(r);
+      return r.j || {};
+    };
+    const anotado = j => { const u = (Array.isArray(j.content) ? j.content : []).find(b => b && b.type === 'tool_use' && b.name === 'anotar_expediente');
+      // si se cortó por el tope, lo anotado puede estar a medias: no se usa
+      return (u && u.input && typeof u.input === 'object' && j.stop_reason !== 'max_tokens') ? u.input : null; };
+    let j = await pedir();
     if (j.stop_reason === 'refusal') throw error('Claude se negó a leer', 'negado');
-    const uso = (Array.isArray(j.content) ? j.content : []).find(b => b && b.type === 'tool_use' && b.name === 'anotar_expediente');
-    // Si se cortó por el tope, lo anotado puede estar a medias: no se usa
-    if (!uso || !uso.input || typeof uso.input !== 'object' || j.stop_reason === 'max_tokens') throw error('Claude no devolvió los datos', 'sinDatos');
-    return { datos: limpiar(uso.input, deps.hoy), gasto, modelo: String(j.model || q.modelo) };
+    let datos = anotado(j);
+    // Sin datos (contestó en texto, o se cortó escribiendo): UN segundo intento si queda tiempo. Se cobra otra vez,
+    // pero es mejor que perder la lectura; si tampoco, se dice.
+    if (!datos && plazo - reloj() >= SEGUNDA_MS) {
+      if (j.stop_reason === 'max_tokens') cuerpo.max_tokens = q.tope + 6000;
+      else if (Array.isArray(j.content) && j.content.length) cuerpo.messages = cuerpo.messages.concat([{ role: 'assistant', content: j.content }, { role: 'user', content: [{ type: 'text', text: 'Falta anotar los datos: llama ahora a «anotar_expediente» con lo que leíste. No escribas nada fuera de la herramienta.' }] }]);
+      j = await pedir();
+      if (j.stop_reason === 'refusal') throw error('Claude se negó a leer', 'negado');
+      datos = anotado(j);
+    }
+    if (!datos) throw error('Claude no devolvió los datos', 'sinDatos');
+    return { datos: limpiar(datos, deps.hoy), gasto, modelo: String(j.model || q.modelo) };
   } catch (e) {
     // Anthropic cobra lo que alcanzó a leer aunque la llamada se corte: se anota lo más que pudo costar
     if (gasto.cortadas) gasto.costo += gasto.cortadas * reservaDe(prep.resumen, deps.calidad);
@@ -315,5 +387,5 @@ function tope(uid, ahora) {
 }
 const olvidarTopes = () => _lecturas.clear();
 
-module.exports = { preparar, leer, limpiar, reservaDe, puedeLeer, tope, olvidarTopes, tipoReal, paginasPdf, rifLimpio, fechaLimpia, telLimpio, errorClaude, calidadDe,
+module.exports = { preparar, leer, limpiar, reservaDe, puedeLeer, tope, olvidarTopes, olvidarRechazos, tipoReal, paginasPdf, cedulaEstricta, rifLimpio, fechaLimpia, telLimpio, errorClaude, calidadDe, sumarUso, MAX_HOJAS,
   HERRAMIENTA, SISTEMA, MENSAJES, CALIDADES, CALIDAD_DEFECTO, DOCUMENTOS, PLAZO_MS, MAX_ARCHIVOS, MAX_PDF, MAX_IMAGEN, MAX_TOTAL, MAX_PAGINAS, BETA_RESPALDO };
