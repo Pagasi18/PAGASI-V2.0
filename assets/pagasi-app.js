@@ -4664,6 +4664,7 @@ function doLogout() {
   try { if(typeof logActividad === 'function') logActividad('logout','auth',(S.currentUser&&S.currentUser.uid)||'',null); } catch(e){}
   // La conversación con la AI no se queda en la pestaña para el que entre después
   try { if(typeof aiOlvidar === 'function') aiOlvidar(); } catch(e){}
+  try { if(typeof lndOlvidar === 'function') lndOlvidar(); } catch(e){}      // lo leído de los documentos de un cliente
   // Cerrar perfil overlay si está abierto
   var overlay = document.getElementById('profile-overlay');
   if (overlay) overlay.style.display = 'none';

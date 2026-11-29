@@ -28,6 +28,7 @@ const aliados = require('./lib/aliados');
 const grupo = require('./lib/grupo');
 const ai = require('./lib/ai');
 const aiConsultas = require('./lib/ai-consultas');
+const expediente = require('./lib/expediente');
 
 const VERIFY = defineSecret('WHATSAPP_VERIFY_TOKEN');
 const TOKEN = defineSecret('WHATSAPP_ACCESS_TOKEN');
@@ -60,6 +61,9 @@ async function cfgAsistente() {
     // Módulo AI (21-nov-2026): lo más que se puede gastar en Claude por día con las preguntas (dólares)
     // 0 la apaga; sin escoger (o algo que no es número), 10
     topeAIdia: (c.topeAIdia === 0 || c.topeAIdia === '0') ? 0 : (isFinite(+c.topeAIdia) && +c.topeAIdia > 0 ? +c.topeAIdia : 10),
+    // Lista negra → Leer documentos (28-nov-2026): lo más que se puede gastar en Claude por día leyendo documentos
+    // (dólares). 0 lo apaga; sin escoger, 10. La calidad va en calidad.documentos ('normal' o 'maxima').
+    topeDocsDia: (c.topeDocsDia === 0 || c.topeDocsDia === '0') ? 0 : (isFinite(+c.topeDocsDia) && +c.topeDocsDia > 0 ? +c.topeDocsDia : 10),
     // 24-oct-2026: reparto, seguimiento y "Comenta MOTO" se guardan desde la ventana de Paola; sin estas líneas el
     // servidor no los veía y los interruptores no hacían nada
     reparto: c.reparto || {}, seguimiento: c.seguimiento || {}, comentaMoto: c.comentaMoto || {}, instagram: c.instagram || '' };
@@ -122,7 +126,7 @@ function anotarGasto(area, g) {
   if (!g || !g.llamadas) return;
   const inc = {}; ['llamadas', 'entrada', 'salida', 'cacheLeida', 'cacheEscrita'].forEach(k => { inc[k] = FieldValue.increment(g[k] || 0); });
   inc.costo = FieldValue.increment(Math.round((g.costo || 0) * 1e6) / 1e6);
-  return bases['26'].collection('config').doc('asistenteUso').set({ dias: { [hoyCaracas()]: { [area === 'cobranza' ? 'cobranza' : area === 'ai' ? 'ai' : 'ventas']: inc } }, actualizado: new Date().toISOString() }, { merge: true }).catch(e => logger.warn('gasto no anotado', { error: String(e && e.message || e).slice(0, 120) }));
+  return bases['26'].collection('config').doc('asistenteUso').set({ dias: { [hoyCaracas()]: { [area === 'cobranza' ? 'cobranza' : area === 'ai' ? 'ai' : area === 'documentos' ? 'documentos' : 'ventas']: inc } }, actualizado: new Date().toISOString() }, { merge: true }).catch(e => logger.warn('gasto no anotado', { error: String(e && e.message || e).slice(0, 120) }));
 }
 // El tope diario de la AI (revisión 21-nov-2026): se lleva en uso_ai/{fecha} de la 26, que el navegador
 // no puede leer ni escribir (las Reglas niegan toda colección que no nombran). Antes de llamar a Claude se
@@ -131,8 +135,10 @@ function anotarGasto(area, g) {
 // apartado ese día: falla del lado seguro.
 // Se aparta lo que podría costar la pregunta, o lo que quede libre si es menos (con un tope chico la AI igual
 // funciona); si no queda ni para una vuelta: 'topeDia' si ya se gastó, 'enCurso' si lo tienen apartado otras preguntas.
-async function reservarAI(dia, tope, reserva, minimo) {
-  const ref = bases['26'].collection('uso_ai').doc(dia);
+// Dónde se lleva la cuenta: la AI en uso_ai; leer documentos (28-nov-2026), aparte, en uso_docs. Ninguna de
+// las dos colecciones está en las Reglas: el navegador no las puede leer ni escribir.
+async function reservarAI(dia, tope, reserva, minimo, col) {
+  const ref = (col === 'uso_docs' ? bases['26'].collection('uso_docs') : bases['26'].collection('uso_ai')).doc(dia);
   return bases['26'].runTransaction(async tx => {
     const d = await tx.get(ref), x = d.exists ? d.data() : {};
     const costo = Math.max(0, +x.costo || 0), reservado = Math.max(0, +x.reservado || 0);   // nada negativo ni raro regala tope
@@ -145,13 +151,13 @@ async function reservarAI(dia, tope, reserva, minimo) {
     return { aparta, recorte };
   });
 }
-async function cerrarGastoAI(dia, reserva, g) {
+async function cerrarGastoAI(dia, reserva, g, col, area) {
   const cambio = { actualizado: new Date().toISOString() };
   if (reserva) cambio.reservado = FieldValue.increment(-reserva);
   if (g && g.llamadas) { cambio.costo = FieldValue.increment(Math.round((g.costo || 0) * 1e6) / 1e6); cambio.llamadas = FieldValue.increment(g.llamadas); }
   await Promise.all([
-    bases['26'].collection('uso_ai').doc(dia).set(cambio, { merge: true }).catch(e => logger.warn('tope ai no anotado', { error: String(e && e.message || e).slice(0, 120) })),
-    anotarGasto('ai', g)
+    (col === 'uso_docs' ? bases['26'].collection('uso_docs') : bases['26'].collection('uso_ai')).doc(dia).set(cambio, { merge: true }).catch(e => logger.warn('tope ai no anotado', { error: String(e && e.message || e).slice(0, 120) })),
+    anotarGasto(area || 'ai', g)
   ]);
 }
 
@@ -188,6 +194,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
   //           POST /equipo { empresa, conv, accion: 'medio', msg } (bajar ahora el archivo de un mensaje)
   //           POST /equipo { accion: 'resumenGrupo', fresco? } (módulo PAGASI 18 + 26)
   //           POST /equipo { accion: 'preguntaAI', pregunta, historial } (módulo AI)
+  //           POST /equipo { accion: 'leerDocumentos', archivos: [{ nombre, b64 }] } (Lista negra → Leer documentos)
   if (/\/equipo\/?$/.test(req.path || '')) {
     const tEntrada = Date.now();
     const quien = await quienEscribe(req);
@@ -229,6 +236,36 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         reserva = 0;
         logger.warn('ai-fallo', { codigo: cod, ms: Date.now() - t0, error: String(e && e.message || e).slice(0, 160) });
         return res.status(cod === 'entrada' ? 400 : ['clave', 'saldo', 'ocupado', 'tiempo', 'red', 'apagada'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (ai.MENSAJES[cod] || ai.MENSAJES.error), codigo: cod });
+      }
+    }
+    // Lista negra → Leer documentos (28-nov-2026, lo pidió Luis Márquez): Claude lee los papeles del cliente
+    // (PDF o fotos) y devuelve los datos de la ficha. Solo Verificación (permiso «Lista negra») y administradores.
+    // No se guarda nada: ni los archivos ni lo leído; en el registro solo van cuentas (sin nombres ni cédulas).
+    if ((req.body || {}).accion === 'leerDocumentos') {
+      if (!expediente.puedeLeer(quien)) return res.status(403).json({ error: expediente.MENSAJES.permiso, codigo: 'permiso' });
+      if (!expediente.tope(quien.uid)) return res.status(429).json({ error: expediente.MENSAJES.tope, codigo: 'tope' });
+      const t0 = Date.now(), dia = hoyCaracas();
+      let reserva = 0;
+      try {
+        const prep = expediente.preparar((req.body || {}).archivos);
+        const cfg = await cfgAsistente();
+        if (!(cfg.topeDocsDia > 0)) return res.status(503).json({ error: expediente.MENSAJES.apagada, codigo: 'apagada' });
+        const calidad = cfg.calidad.documentos, reservaQ = expediente.reservaDe(prep.resumen, calidad);
+        const apartado0 = await reservarAI(dia, cfg.topeDocsDia, reservaQ, reservaQ, 'uso_docs');
+        if (!apartado0.aparta) return res.status(429).json({ error: expediente.MENSAJES[apartado0.motivo], codigo: apartado0.motivo });
+        reserva = apartado0.aparta;
+        const r = await expediente.leer({ apiKey: sec(ANTHROPIC), calidad, plazo: tEntrada + expediente.PLAZO_MS, hoy: dia }, prep);
+        const apartado = reserva; reserva = 0;
+        await cerrarGastoAI(dia, apartado, r.gasto, 'uso_docs', 'documentos');       // antes de responder: después Cloud Run congela lo pendiente
+        const costo = Math.round((r.gasto.costo || 0) * 10000) / 10000;
+        logger.info('documentos', { ms: Date.now() - t0, archivos: prep.resumen.archivos, hojas: prep.resumen.paginas, mb: Math.round(prep.resumen.bytes / 104857.6) / 10, modelo: r.modelo, costo });
+        return res.status(200).json({ ok: true, datos: r.datos, costo });
+      } catch (e) {
+        const cod = e.codigo || 'error';
+        if (reserva || (e.gasto && e.gasto.llamadas)) await cerrarGastoAI(dia, reserva, e.gasto, 'uso_docs', 'documentos');
+        reserva = 0;
+        logger.warn('documentos-fallo', { codigo: cod, ms: Date.now() - t0, error: String(e && e.message || e).slice(0, 160) });
+        return res.status(cod === 'entrada' ? 400 : cod === 'grande' ? 413 : ['clave', 'saldo', 'ocupado', 'tiempo', 'red'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (expediente.MENSAJES[cod] || expediente.MENSAJES.error), codigo: cod });
       }
     }
     if ((req.body || {}).accion === 'vendedor') {

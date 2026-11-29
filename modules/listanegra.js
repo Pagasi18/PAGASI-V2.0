@@ -1,5 +1,6 @@
 // Pagasi module: listanegra (26-nov-2026). La pantalla de la Lista negra: buscar una cédula en todas las
 // listas, anotar personas y ver a quién frenó el sistema. La lógica y el freno viven en logic/lista-negra.js.
+// La pestaña «Leer documentos» (28-nov-2026) vive en logic/lista-negra-docs.js.
 // La ven Verificación (permiso «Lista negra») y los administradores. Agregar: quien la ve. Modificar o
 // eliminar: solo un administrador (así lo pidió Luis, y las Reglas de la base lo exigen igual).
 // Ningún dato de la base va escrito dentro de un onclick (va en data-…): un aviso de «frenado» lo puede
@@ -16,8 +17,15 @@ function lnSuscribir(){
   db.collection('listaNegraAuto').onSnapshot(function(s){ _ln.auto = docs(s); lnPintar(); }, function(){});
   db.collection('listaNegraAvisos').orderBy('fecha', 'desc').limit(100).onSnapshot(function(s){ _ln.avisos = docs(s); lnPintar(); }, function(){});
 }
-function lnPintar(){ if(typeof S !== 'undefined' && S.page === 'listanegra'){ var c = document.getElementById('ln-cuerpo'); if(c) c.innerHTML = _lnCuerpoHtml(); var t = document.getElementById('ln-tabs'); if(t) t.innerHTML = _lnTabsHtml(); } }
-function lnTab(t){ _ln.tab = t; lnPintar(); }
+// «Leer documentos» (logic/lista-negra-docs.js) tiene casillas que la persona está corrigiendo: un cambio que
+// llega solo de la base (alguien anotó a otra persona) no la repinta; solo se repinta al cambiar de pestaña.
+function lnPintar(forzar){
+  if(typeof S === 'undefined' || S.page !== 'listanegra') return;
+  var c = document.getElementById('ln-cuerpo');
+  if(c && (forzar || _ln.tab !== 'docs' || !document.getElementById('lnd-raiz'))) c.innerHTML = _lnCuerpoHtml();
+  var t = document.getElementById('ln-tabs'); if(t) t.innerHTML = _lnTabsHtml();
+}
+function lnTab(t){ _ln.tab = t; lnPintar(true); }
 function _lnFecha(iso){ try{ return new Date(iso).toLocaleString('es-VE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); }catch(e){ return String(iso || ''); } }
 // A quién corresponde una clave (cédula o teléfono), mirando lo anotado a mano y lo automático
 function _lnDeClave(clave){
@@ -226,7 +234,8 @@ function _lnFrenadosHtml(){
 function _lnTabsHtml(){
   var pend = _ln.avisos.filter(function(a){ return a.estado === 'pendiente'; }).length;
   var b = function(k, t){ return '<button type="button" class="btn ' + (_ln.tab === k ? 'btn-p' : 'btn-g') + ' btn-sm" onclick="lnTab(\'' + k + '\')">' + t + '</button>'; };
-  return b('buscar', 'Buscar una cédula') + b('lista', 'Lista (' + (_ln.manual.length + _ln.auto.length) + ')') + b('frenados', 'Frenados' + (pend ? ' · ' + pend + ' por revisar' : ''));
+  return b('buscar', 'Buscar una cédula') + b('lista', 'Lista (' + (_ln.manual.length + _ln.auto.length) + ')') + b('frenados', 'Frenados' + (pend ? ' · ' + pend + ' por revisar' : ''))
+    + (typeof lndHtml === 'function' ? b('docs', 'Leer documentos') : '');
 }
 function _lnCuerpoHtml(){
   var aviso = _ln.error ? '<div style="padding:10px 14px;border:1px solid #FCA5A5;background:#FEF2F2;color:#991B1B;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:10px">' + _lnEsc(_ln.error) + '</div>' : '';
@@ -237,6 +246,8 @@ function _lnCuerpoHtml(){
       + '<div style="font-size:11.5px;color:var(--ink3);margin-bottom:8px">«A mano» lo anota Verificación. «Automático» lo pone el sistema: más de ' + LN_AUTO_DIAS + ' días de atraso o moto recuperada, en PAGASI 18 o 26; sale solo cuando la persona se pone al día.</div>'
       + '<div id="ln-tabla">' + _lnTablaHtml() + '</div></div>';
   }
+  // Leer documentos (28-nov-2026, lo pidió Luis): los papeles del cliente → los datos de su ficha
+  if(_ln.tab === 'docs' && typeof lndHtml === 'function') return aviso + lndHtml();
   if(_ln.tab === 'frenados') return aviso + '<div class="card" style="padding:14px"><div style="font-size:11.5px;color:var(--ink3);margin-bottom:10px">Cada vez que el sistema frenó a un vendedor. Si autorizas, esa persona puede cargarse durante ' + LN_PASE_DIAS + ' días; después el sistema vuelve a frenar.</div>' + _lnFrenadosHtml() + '</div>';
   return aviso + '<div class="card" style="padding:14px"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'
     + '<input class="fi" id="ln-q" style="flex:1;min-width:200px;font-size:15px" placeholder="Cédula, por ejemplo V-12345678" value="' + _lnEsc(_ln.consulta) + '" onkeydown="if(event.key===\'Enter\')lnBuscar()">'
