@@ -612,7 +612,8 @@ function _wzRender(motoId){
     + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">'
     + _wzFg('Año','wz_anio','number',new Date().getFullYear())
-    + _wzFg('Placa (si aplica)','wz_placa','text','AA123BC')
+    // Placa con su lista «Territorio Nacional / Isla de Margarita» (30-nov-2026, lo pidió Luis; logic/motos.js)
+    + '<div class="fg"><label class="fsec" style="display:block;margin-bottom:5px">Placa (si aplica)</label>' + placaCampoHtml('wz_placa', (WZ && WZ.wz_placa) || '', WZ && WZ.wz_placa_zona) + '</div>'
     + _wzFg('N° de GPS','wz_gps_num','text','Ej: GPS-12345')
     + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">'
@@ -1076,7 +1077,7 @@ function _wzCliHidratar(){
 function _wzHydrate(){
   var ids=['wz_cliente_sel','wz_nom','wz_ci','wz_tel','wz_wa','wz_email','wz_ciudad','wz_emp','wz_ant','wz_ing','wz_ifam','wz_conocio','wz_estado','wz_ciudad_res','wz_dir_det','wz_dir_q','wz_tdir','wz_viv','wz_terremoto','wz_terremoto_danos','wz_empresa','wz_cargo','wz_rem','wz_banco','wz_banco_nm','wz_banco_cobro','wz_cuenta','wz_ahorro','wz_cashea_nivel','wz_cashea_estado','wz_cashea_deuda','wz_cashea_monto','wz_cashea_cuotas_pend','wz_cashea_obs','wz_r1n','wz_r1t','wz_r1r','wz_r1obs','wz_r2n','wz_r2t','wz_r2r','wz_r2obs','wz_fiador_nom','wz_fiador_tel','wz_fiador_ci','wz_fiador_rel','wz_obs',
     // Paso 3: moto
-    'wz_vin','wz_color','wz_marca','wz_anio','wz_placa','wz_serial_motor','wz_serial_chasis','wz_gps_num','wz_uso','wz_vendedor',
+    'wz_vin','wz_color','wz_marca','wz_anio','wz_placa','wz_placa_zona','wz_serial_motor','wz_serial_chasis','wz_gps_num','wz_uso','wz_vendedor',
     // Paso 3: plan financiero
     'wz_precio','wz_precio_base_real','wz_ini_real','wz_cuota_q_custom','wz_plazo_custom',
     'wz_apy_objetivo','wz_apy_plazo','wz_apy_inicial_sel',
@@ -1724,6 +1725,7 @@ function _wzPickMotoInv(sel){
     WZ.wz_color        = moto.color        || '';
     WZ.wz_vin          = moto.vin          || '';
     WZ.wz_placa        = moto.placa        || '';
+    if(moto.placa && typeof placaZonaDe==='function') WZ.wz_placa_zona = placaZonaDe(moto.placa);   // la lista, según la placa de la moto
     WZ.wz_anio         = moto.anio         || '';
     WZ.wz_serial_motor = moto.serialMotor  || '';
     WZ.wz_serial_chasis= moto.serialChasis || '';
@@ -1745,6 +1747,7 @@ function _wzPickMotoInv(sel){
     _setInp('wz_color',         moto.color);
     _setInp('wz_vin',           moto.vin);
     _setInp('wz_placa',         moto.placa);
+    if(typeof placaSync==='function') placaSync('wz_placa', true);
     _setInp('wz_anio',          moto.anio);
     _setInp('wz_serial_motor',  moto.serialMotor);
     _setInp('wz_serial_chasis', moto.serialChasis);
@@ -2525,6 +2528,8 @@ function _wzValidar(){
   }
   if(s===3){
     WZ.uso = g('wz_uso');
+    // Formato de la placa (30-nov-2026, lo pidió Luis): se exige solo a una placa nueva o cambiada; vacía se puede
+    if(typeof placaRevisarCampo==='function'){ var _ePlaca = placaRevisarCampo('wz_placa'); if(_ePlaca) return _wzFieldError('wz_placa', _ePlaca); }
     WZ.vin = g('wz_vin'); WZ.color = g('wz_color'); WZ.placa = g('wz_placa');
     WZ.marca = g('wz_marca'); WZ.anio = g('wz_anio');
     WZ.serialMotor = g('wz_serial_motor'); WZ.serialChasis = g('wz_serial_chasis');

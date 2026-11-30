@@ -1318,10 +1318,60 @@ function verContratoById(credId){
     if(typeof renderContrato==='function') renderContrato();
     var cz = document.getElementById('cz');
     var html = cz ? cz.innerHTML : '<div style="padding:40px;text-align:center;color:#888">No se pudo generar el contrato</div>';
+    // El orden para las flechas se toma del listado al ABRIR; al pasar de uno a otro con las flechas se
+    // conserva (el listado de abajo se puede redibujar solo mientras tanto).
+    var ovAbierto = document.getElementById('contrato-overlay');
+    if(!(ovAbierto && ovAbierto.style.display !== 'none' && _ctrNav.ids.indexOf(String(credId)) > -1)) _ctrNav.ids = ctrNavIdsDelListado();
+    _ctrNav.actual = String(credId);
     _mostrarContratoOverlay(credId, html);
   }
   if(!document.getElementById('cz')){ if(typeof nav==='function') nav('contratos'); setTimeout(go, 160); }
   else { go(); }
+}
+
+// ── Pasar de un contrato a otro sin cerrar la ventana (30-nov-2026) ──
+// Lo pidió el Sr. Luis Márquez (Verificación Documental): dos flechas abajo a la izquierda de «Ver contrato».
+// La izquierda lleva al contrato ANTERIOR (el más viejo que sigue en el listado) y la derecha al SIGUIENTE
+// (el más nuevo); en el primero y en el último la flecha que no tiene a dónde ir queda deshabilitada.
+// También con el teclado: flecha izquierda y flecha derecha. Las de arriba y abajo se dejan para subir y
+// bajar el contrato, que es largo (decisión de Adam). Esc cierra, como antes.
+// El orden es el del listado de Contratos tal como se ve: del más nuevo (arriba) al más viejo, sin los que
+// esconde el buscador.
+var _ctrNav = { ids: [], actual: '' };
+function ctrNavIdsDelListado(){
+  var ids = [];
+  try {
+    var filas = document.querySelectorAll('#ctr-tbody tr');
+    for(var i = 0; i < filas.length; i++){
+      if(filas[i].style && filas[i].style.display === 'none') continue;
+      var id = filas[i].getAttribute('data-id');
+      if(id) ids.push(String(id));
+    }
+  } catch(e){}
+  return ids;
+}
+// paso -1 = anterior (más viejo: una fila más abajo) · paso +1 = siguiente (más nuevo: una fila más arriba)
+function ctrNavVecino(ids, actual, paso){
+  var i = (ids || []).indexOf(String(actual));
+  if(i < 0) return null;
+  var j = i - (paso > 0 ? 1 : -1);
+  return (j >= 0 && j < ids.length) ? ids[j] : null;
+}
+function ctrNavIr(paso){
+  var ov = document.getElementById('contrato-overlay');
+  if(!ov || ov.style.display === 'none') return;
+  var id = ctrNavVecino(_ctrNav.ids, _ctrNav.actual, paso);
+  if(id) verContratoById(id);
+}
+function _ctrNavBotonesHtml(){
+  var ant = ctrNavVecino(_ctrNav.ids, _ctrNav.actual, -1), sig = ctrNavVecino(_ctrNav.ids, _ctrNav.actual, 1);
+  var boton = function(id, paso, hay, flecha, nombre, tecla){
+    return '<button type="button" id="' + id + '" onclick="ctrNavIr(' + paso + ')"' + (hay ? '' : ' disabled') + ' title="' + nombre + ' (' + tecla + ')" aria-label="' + nombre + '"'
+      + ' style="width:46px;height:46px;border-radius:50%;border:0;background:#0B1F3A;color:#fff;font-size:20px;font-weight:800;line-height:1;box-shadow:0 8px 22px rgba(0,0,0,.35);cursor:' + (hay ? 'pointer' : 'not-allowed') + ';opacity:' + (hay ? '1' : '.35') + '">' + flecha + '</button>';
+  };
+  return '<div id="ctr-nav" style="position:fixed;left:18px;bottom:18px;z-index:3001;display:flex;gap:10px">'
+    + boton('ctr-nav-ant', -1, !!ant, '←', 'Contrato anterior', 'flecha izquierda')
+    + boton('ctr-nav-sig', 1, !!sig, '→', 'Contrato siguiente', 'flecha derecha') + '</div>';
 }
 
 // Overlay a pantalla completa que muestra el contrato ya renderizado.
@@ -1333,7 +1383,15 @@ function _mostrarContratoOverlay(credId, html){
     ov.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(15,23,42,.6);display:none;overflow-y:auto;padding:20px 16px';
     document.body.appendChild(ov);
     ov.addEventListener('click', function(e){ if(e.target===ov) cerrarContratoOverlay(); });
-    document.addEventListener('keydown', function(e){ if(e.key==='Escape') cerrarContratoOverlay(); });
+    document.addEventListener('keydown', function(e){
+      if(e.key==='Escape'){ cerrarContratoOverlay(); return; }
+      // Flechas izquierda y derecha: contrato anterior y siguiente (solo con la ventana abierta y sin escribir en una casilla)
+      if(ov.style.display === 'none' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var t = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+      if(t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+      if(e.key === 'ArrowLeft'){ if(e.preventDefault) e.preventDefault(); ctrNavIr(-1); }
+      else if(e.key === 'ArrowRight'){ if(e.preventDefault) e.preventDefault(); ctrNavIr(1); }
+    });
   }
   ov.innerHTML =
     '<div style="max-width:920px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.35)">'
@@ -1345,8 +1403,10 @@ function _mostrarContratoOverlay(credId, html){
     +   '</div>'
     + '</div>'
     + '<div style="padding:14px 8px;background:#eef2f7">' + html + '</div>'
-    + '</div>';
+    + '</div>'
+    + _ctrNavBotonesHtml();
   ov.style.display = 'block';
+  ov.scrollTop = 0;                      // al pasar a otro contrato se empieza por arriba
   document.body.style.overflow = 'hidden';
 }
 function cerrarContratoOverlay(){

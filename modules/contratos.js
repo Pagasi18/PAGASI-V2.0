@@ -77,7 +77,8 @@ PG.contratos = function(){
         var fechaFmt = c.fecha ? parseFechaLocal(c.fecha).toLocaleDateString('es-VE',{day:'2-digit',month:'short',year:'2-digit'}) : '—';
         var concNom = (c.concesionarioId && typeof _concGetById==='function') ? ((_concGetById(c.concesionarioId)||{}).nombre||'') : '';
         var s = (c.id+' '+(c.cli||'')+' '+(c.modelo||'')+' '+concNom+' '+estLabel).toLowerCase().replace(/"/g,'');
-        return '<tr data-s="'+s+'" style="cursor:pointer" onclick="openAmort(\''+c.id+'\')">'
+        // data-id: el orden del listado es el que siguen las flechas de «Ver contrato» (30-nov-2026)
+        return '<tr data-s="'+s+'" data-id="'+String(c.id||'').replace(/[^A-Za-z0-9_\-]/g,'')+'" style="cursor:pointer" onclick="openAmort(\''+c.id+'\')">'
           +'<td class="tdm" style="font-family:var(--fd)">'+c.id+'</td>'
           +'<td style="max-width:180px"><div class="tdm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+(c.cli||'')+'">'+(c.cli||'—')+'</div></td>'
           +'<td class="tds">'+(c.modelo||'—')+'</td>'
@@ -233,4 +234,128 @@ PG.contratos = function(){
   </div>
   </div>`;
 };
+
+// ══════════════════════════════════════════════════════════════════
+// ALERTA DE CONTRATO NUEVO (30-nov-2026)
+// ══════════════════════════════════════════════════════════════════
+// Lo pidió el Sr. Luis Márquez (Verificación Documental): en Contratos, abajo a la derecha, un aviso cada vez
+// que se crea un contrato, con su hora. No se quita hasta que la persona lo cierra con su botón, y si hay
+// varios se apilan. Es solo para Verificación.
+// Decisiones de Adam: los ven solo quienes tienen el permiso de Verificación (hoy, «Lista negra») y NO los
+// administradores; y si la persona cierra el navegador sin cerrarlos, le vuelven a salir al entrar.
+// Lo que cada quien ya cerró se recuerda en su navegador (no se guarda nada en la base). La primera vez
+// arranca «desde ahora»: los contratos de antes no avisan.
+var CTR_AL_MAX = 6;                        // avisos a la vista; si hay más, se cuentan abajo (en un teléfono, 3)
+var _ctrAlMem = {};                        // por si el navegador no deja guardar: vale mientras la pestaña esté abierta
+
+// Un crédito es «un contrato» cuando ya es una venta de verdad (no una solicitud por aprobar ni una anulada)
+function ctrAlMomento(c){
+  if(!c || c.eliminado || c.estado === 'pendiente_revision' || c.estado === 'rechazado' || c.estado === 'cancelado') return '';
+  var m = c.aprobadoEn || c.creado;        // lo aprobado en Aprobaciones nace como contrato al aprobarse
+  return (typeof m === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(m)) ? m : '';
+}
+// Los contratos que faltan por cerrar, del más nuevo al más viejo. est = { desde: ISO, cerrados: [ids] }
+function ctrAlPendientes(creds, est){
+  var desde = String((est && est.desde) || ''), cerr = {};
+  ((est && est.cerrados) || []).forEach(function(id){ cerr[String(id)] = 1; });
+  if(!desde) return [];
+  return (creds || []).map(function(c){ return { id: String((c && c.id) || ''), momento: ctrAlMomento(c), cli: String((c && c.cli) || ''), modelo: String((c && c.modelo) || '') }; })
+    .filter(function(x){ return x.id && x.momento && x.momento > desde && !cerr[x.id]; })
+    .sort(function(a, b){ return a.momento === b.momento ? b.id.localeCompare(a.id) : (a.momento < b.momento ? 1 : -1); });
+}
+// Cerrar avisos. Devuelve el estado nuevo. Para que la lista de cerrados no crezca sin fin, «desde» avanza
+// hasta el último contrato cerrado que no tenga ninguno sin cerrar antes que él.
+function ctrAlCerrarEn(est, creds, ids){
+  var desde = String((est && est.desde) || ''), cerr = {};
+  ((est && est.cerrados) || []).concat(ids || []).forEach(function(id){ if(id != null && id !== '') cerr[String(id)] = 1; });
+  var todos = (creds || []).map(function(c){ return { id: String((c && c.id) || ''), momento: ctrAlMomento(c) }; })
+    .filter(function(x){ return x.id && x.momento && x.momento > desde; })
+    .sort(function(a, b){ return a.momento === b.momento ? a.id.localeCompare(b.id) : (a.momento < b.momento ? -1 : 1); });
+  var k = 0;
+  while(k < todos.length && cerr[todos[k].id]) k++;
+  // no se corta entre dos contratos creados en el mismo instante (uno cerrado y el otro no)
+  while(k > 0 && k < todos.length && todos[k].momento === todos[k - 1].momento) k--;
+  if(k > 0){ desde = todos[k - 1].momento; todos.slice(0, k).forEach(function(x){ delete cerr[x.id]; }); }
+  // lo que quede cerrado y ya no exista o sea anterior a «desde», sobra
+  var vivos = {}; todos.slice(k).forEach(function(x){ vivos[x.id] = 1; });
+  return { desde: desde, cerrados: Object.keys(cerr).filter(function(id){ return vivos[id]; }).sort() };
+}
+// «hoy a las 3:45 pm», «ayer a las…», o la fecha
+function ctrAlHoraTxt(iso, ahora){
+  var d = new Date(iso), h = ahora || new Date();
+  if(isNaN(d.getTime())) return '';
+  var hh = d.getHours(), mm = d.getMinutes(), hora = (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + (hh >= 12 ? ' pm' : ' am');
+  var dia = function(x){ return x.getFullYear() * 10000 + (x.getMonth() + 1) * 100 + x.getDate(); };
+  var ayer = new Date(h.getFullYear(), h.getMonth(), h.getDate() - 1);
+  if(dia(d) === dia(h)) return 'hoy a las ' + hora;
+  if(dia(d) === dia(ayer)) return 'ayer a las ' + hora;
+  var meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  return 'el ' + d.getDate() + ' ' + meses[d.getMonth()] + (d.getFullYear() !== h.getFullYear() ? ' ' + d.getFullYear() : '') + ' a las ' + hora;
+}
+
+// ── De aquí en adelante, el panel ──
+function _ctrAlEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]; }); }
+// Solo Verificación: quien tiene el permiso «Lista negra» y no es administrador (ni vendedor de concesionario)
+function ctrAlPuede(){
+  if(typeof S === 'undefined' || !S || !S.currentUser) return false;
+  if(typeof lnAqui === 'function' && !lnAqui()) return false;                 // PAGASI 18 ya no hace contratos
+  if(typeof isAdminUser === 'function' && isAdminUser()) return false;
+  if(typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole()) return false;
+  return (typeof getCurrentPerms === 'function' ? getCurrentPerms() : []).indexOf('listanegra') > -1;
+}
+function _ctrAlClave(){ return 'pagasi_ctr_alertas_' + String((S.currentUser && S.currentUser.uid) || ''); }
+function ctrAlLeer(){
+  var k = _ctrAlClave(), est = null;
+  try { est = JSON.parse(localStorage.getItem(k) || 'null'); } catch(e){ est = null; }
+  if(!est || typeof est.desde !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(est.desde)) est = _ctrAlMem[k] || null;
+  if(!est){ est = { desde: new Date().toISOString(), cerrados: [] }; _ctrAlGuardar(est); }      // primera vez: desde ahora
+  if(!Array.isArray(est.cerrados)) est.cerrados = [];
+  return est;
+}
+function _ctrAlGuardar(est){
+  var k = _ctrAlClave(); _ctrAlMem[k] = est;
+  try { localStorage.setItem(k, JSON.stringify(est)); } catch(e){}
+}
+function ctrAlFuera(){ var c = typeof document !== 'undefined' && document.getElementById('ctr-alertas'); if(c && c.parentNode) c.parentNode.removeChild(c); }
+function ctrAlHtml(pend, ahora){
+  var tarjeta = function(x){
+    return '<div role="status" style="pointer-events:auto;background:var(--surf,#fff);color:var(--ink,#0f172a);border:1px solid var(--rim2,#cbd5e1);border-left:4px solid var(--p1,#2563EB);border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,.22);padding:10px 12px;font-size:12.5px;line-height:1.45">'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div style="font-weight:900;font-size:13px;color:var(--p1,#2563EB)">Contrato nuevo</div>'
+      + '<button type="button" data-id="' + _ctrAlEsc(x.id) + '" onclick="ctrAlCerrar(this.dataset.id)" aria-label="Cerrar el aviso del contrato ' + _ctrAlEsc(x.id) + '" style="border:1px solid var(--rim,#e2e8f0);background:var(--surf2,#f1f5f9);color:var(--ink2,#334155);border-radius:8px;padding:2px 9px;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">✕ Cerrar</button></div>'
+      + '<div style="font-weight:800;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + _ctrAlEsc(x.id) + (x.cli ? ' · ' + _ctrAlEsc(x.cli) : '') + '</div>'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:2px"><span style="color:var(--ink3,#64748b)">Creado ' + _ctrAlEsc(ctrAlHoraTxt(x.momento, ahora)) + '</span>'
+      + '<button type="button" data-id="' + _ctrAlEsc(x.id) + '" onclick="verContratoById(this.dataset.id)" style="border:0;background:none;color:var(--p1,#2563EB);font-weight:800;font-size:12px;cursor:pointer;padding:2px 0;font-family:inherit">Ver</button></div></div>';
+  };
+  var max = (typeof window !== 'undefined' && window.innerWidth <= 640) ? 3 : CTR_AL_MAX;      // en un teléfono tapan la pantalla
+  var ver = pend.slice(0, max), mas = pend.length - ver.length;
+  return ver.map(tarjeta).join('')
+    + (mas > 0 ? '<div style="pointer-events:auto;background:var(--surf,#fff);border:1px solid var(--rim2,#cbd5e1);border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,.22);padding:8px 12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="font-weight:800">y ' + mas + ' contrato' + (mas === 1 ? '' : 's') + ' más sin cerrar</span>'
+      + '<button type="button" onclick="ctrAlCerrarTodos()" style="border:1px solid var(--rim,#e2e8f0);background:var(--surf2,#f1f5f9);color:var(--ink2,#334155);border-radius:8px;padding:3px 9px;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">Cerrar todos</button></div>' : '');
+}
+// Se llama cada vez que el panel cambia o redibuja una pantalla: pinta los avisos si se está en Contratos, y si no, los quita
+function ctrAlPintar(){
+  if(typeof document === 'undefined') return;
+  if(typeof S === 'undefined' || !S || S.page !== 'contratos' || !ctrAlPuede()){ ctrAlFuera(); return; }
+  var pend = ctrAlPendientes(S.creds, ctrAlLeer());
+  if(!pend.length){ ctrAlFuera(); return; }
+  var c = document.getElementById('ctr-alertas');
+  if(!c){
+    c = document.createElement('div'); c.id = 'ctr-alertas';
+    c.setAttribute('aria-label', 'Contratos nuevos');
+    c.style.cssText = 'position:fixed;right:18px;bottom:' + ((typeof window !== 'undefined' && window.innerWidth <= 1024) ? '92px' : '18px') + ';z-index:2500;display:flex;flex-direction:column;gap:8px;width:300px;max-width:calc(100vw - 36px);max-height:calc(100vh - 120px);overflow-y:auto;pointer-events:none';
+    document.body.appendChild(c);
+  }
+  c.innerHTML = ctrAlHtml(pend);
+}
+function ctrAlCerrar(id){
+  if(!ctrAlPuede()) return;
+  _ctrAlGuardar(ctrAlCerrarEn(ctrAlLeer(), S.creds, [String(id || '')]));
+  ctrAlPintar();
+}
+function ctrAlCerrarTodos(){
+  if(!ctrAlPuede()) return;
+  var est = ctrAlLeer();
+  _ctrAlGuardar(ctrAlCerrarEn(est, S.creds, ctrAlPendientes(S.creds, est).map(function(x){ return x.id; })));
+  ctrAlPintar();
+}
 

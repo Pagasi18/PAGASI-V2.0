@@ -2104,6 +2104,9 @@ function _rtRedibujar(){
 
 function scheduleRealtimeRender(){
   if(!S || !S.currentUser) return;
+  // Alerta de contrato nuevo (30-nov-2026): el aviso sale en cuanto llega el contrato, aunque el redibujo de la
+  // página quede para después (pestaña en segundo plano, una ventana abierta, o los 4 segundos de espera)
+  try{ if(typeof ctrAlPintar==='function') ctrAlPintar(); }catch(e){}
   _rtRenderPending = true;
   if(_rtTimer) return;   // ya viene un redibujo en camino: este cambio entra en ese
   var modal = (typeof _isModalOpen==='function') && _isModalOpen();
@@ -3689,6 +3692,8 @@ function nav(p){
   if(S.page !== p){ if(S.page==='grupo' && typeof grupoGraficosFuera==='function') grupoGraficosFuera(); if(S.page==='ai' && typeof aiGraficosFuera==='function') aiGraficosFuera(); }
   if(typeof _pagosIdxInvalidar==='function') _pagosIdxInvalidar();   // cada redibujo parte de un indice fresco
   S.page=p;
+  // Alerta de contrato nuevo (30-nov-2026): se pinta al entrar a Contratos (y cuando se redibuja) y se quita al salir
+  if(typeof ctrAlPintar==='function') setTimeout(ctrAlPintar, 0);
   S.clienteFiltro='';
   if(window._pgKeep){ window._pgKeep=false; } else { window._pages={}; } // reset pagination on module change (preserve when navigating pages)
   if(p !== 'cuentas') window._cuentasDetalle = null; // reset account detail view
@@ -4669,6 +4674,7 @@ function doLogout() {
   // La conversación con la AI no se queda en la pestaña para el que entre después
   try { if(typeof aiOlvidar === 'function') aiOlvidar(); } catch(e){}
   try { if(typeof lndOlvidar === 'function') lndOlvidar(); } catch(e){}      // lo leído de los documentos de un cliente
+  try { if(typeof ctrAlFuera === 'function') ctrAlFuera(); } catch(e){}      // los avisos de contrato nuevo
   // Cerrar perfil overlay si está abierto
   var overlay = document.getElementById('profile-overlay');
   if (overlay) overlay.style.display = 'none';
