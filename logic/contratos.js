@@ -1322,6 +1322,9 @@ function verContratoById(credId){
     // conserva (el listado de abajo se puede redibujar solo mientras tanto).
     var ovAbierto = document.getElementById('contrato-overlay');
     if(!(ovAbierto && ovAbierto.style.display !== 'none' && _ctrNav.ids.indexOf(String(credId)) > -1)) _ctrNav.ids = ctrNavIdsDelListado();
+    // Si este contrato no está en el listado de la pantalla (acaba de llegar y se abrió desde su aviso, o lo
+    // esconde el buscador), se usa el orden de todos los contratos: las flechas no quedan apagadas sin motivo.
+    if(_ctrNav.ids.indexOf(String(credId)) < 0 && typeof ctrIdsOrdenados === 'function') _ctrNav.ids = ctrIdsOrdenados(S.creds);
     _ctrNav.actual = String(credId);
     _mostrarContratoOverlay(credId, html);
   }

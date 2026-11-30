@@ -3665,6 +3665,9 @@ window.addEventListener('popstate', function(ev){
 
 function nav(p){
   var _navT0 = Date.now();
+  // Alerta de contrato nuevo (30-nov-2026): se pinta al entrar a Contratos (y cuando se redibuja) y se quita al salir.
+  // Va aquí arriba para que corra siempre, también cuando la pantalla pedida no se abre por falta de acceso.
+  if(typeof ctrAlPintar==='function') setTimeout(ctrAlPintar, 0);
   // WhatsApp e Instagram viven dentro de Redes sociales (22-oct-2026): abre esa pestaña
   if(p === 'whatsapp' || p === 'instagram'){ window._rsTab = p; window._rsVista = 'bandeja'; p = 'redes'; }
   if(typeof closeMobileMenu==='function') closeMobileMenu();
@@ -3692,8 +3695,6 @@ function nav(p){
   if(S.page !== p){ if(S.page==='grupo' && typeof grupoGraficosFuera==='function') grupoGraficosFuera(); if(S.page==='ai' && typeof aiGraficosFuera==='function') aiGraficosFuera(); }
   if(typeof _pagosIdxInvalidar==='function') _pagosIdxInvalidar();   // cada redibujo parte de un indice fresco
   S.page=p;
-  // Alerta de contrato nuevo (30-nov-2026): se pinta al entrar a Contratos (y cuando se redibuja) y se quita al salir
-  if(typeof ctrAlPintar==='function') setTimeout(ctrAlPintar, 0);
   S.clienteFiltro='';
   if(window._pgKeep){ window._pgKeep=false; } else { window._pages={}; } // reset pagination on module change (preserve when navigating pages)
   if(p !== 'cuentas') window._cuentasDetalle = null; // reset account detail view

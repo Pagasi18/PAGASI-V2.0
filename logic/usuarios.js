@@ -1989,6 +1989,8 @@ if (auth) {
       // Desuscribir listener del documento del usuario al cerrar sesión
       if(typeof _detachCurrentUserListener === 'function') _detachCurrentUserListener();
       if(typeof stopRealtime === 'function') stopRealtime();
+      // La sesión terminó (por la vía que sea: salir, suspensión, otra pestaña): fuera los avisos de contrato nuevo
+      try { if(typeof ctrAlFuera === 'function') ctrAlFuera(); } catch(e){}
       var inviteToken = _getInviteToken();
       if (inviteToken) {
         var appRoot = $('app-root');
