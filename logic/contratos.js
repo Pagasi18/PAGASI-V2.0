@@ -1378,6 +1378,9 @@ function _ctrNavBotonesHtml(){
 }
 
 // Overlay a pantalla completa que muestra el contrato ya renderizado.
+// El número del contrato va escapado en el título y viaja en data-id para el botón de descargar: ningún dato
+// de la base va escrito dentro de un onclick (30-nov-2026).
+function _ctrOvEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]; }); }
 function _mostrarContratoOverlay(credId, html){
   var ov = document.getElementById('contrato-overlay');
   if(!ov){
@@ -1399,9 +1402,9 @@ function _mostrarContratoOverlay(credId, html){
   ov.innerHTML =
     '<div style="max-width:920px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.35)">'
     + '<div style="position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:#0B1F3A;color:#fff">'
-    +   '<div style="font-weight:800;font-size:14px">Contrato · ' + String(credId).replace(/[<>]/g,'') + '</div>'
+    +   '<div style="font-weight:800;font-size:14px">Contrato · ' + _ctrOvEsc(credId) + '</div>'
     +   '<div style="display:flex;gap:8px">'
-    +     '<button onclick="descargarContratoPDFById(\'' + credId + '\')" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>'
+    +     '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>'
     +     '<button onclick="cerrarContratoOverlay()" style="background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;padding:8px 13px;font-weight:700;font-size:12px;cursor:pointer">✕ Cerrar</button>'
     +   '</div>'
     + '</div>'

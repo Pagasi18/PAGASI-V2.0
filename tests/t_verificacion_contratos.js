@@ -262,7 +262,7 @@ ok('...y al abrir de nuevo se vuelve a tomar del listado como esté', dentro('_c
 // el buscador escondiendo esa fila, las dos flechas quedaban apagadas
 ctx.cerrarContratoOverlay(); filas = [fila('CRED-7')]; ctx.verContratoById('CRED-9');
 ok('un contrato que no está en el listado de la pantalla se puede abrir igual con sus flechas (orden de todos los contratos)', dentro('_ctrNav.ids.join()') === 'CRED-9,CRED-7,CRED-6' && dentro('_ctrNav.actual') === 'CRED-9' && /id="ctr-nav-sig" onclick="ctrNavIr\(1\)" disabled/.test(ov.innerHTML) && !/id="ctr-nav-ant" onclick="ctrNavIr\(-1\)" disabled/.test(ov.innerHTML));
-ok('el número del contrato va ESCAPADO en la fila (no recortado): las flechas lo encuentran aunque tenga un espacio o una barra', /data-id="'\+_ctrAlEsc\(c\.id\)\+'"/.test(src('modules/contratos.js')) && /data-id="CRED 12\/A&quot;x"/.test((S.creds = [{ id: 'CRED 12/A"x', cli: 'X', modelo: 'M', fecha: '2026-11-30', total: 1, estado: 'activo' }], String(ctx.PG.contratos()))));
+ok('el número del contrato va ESCAPADO en la fila (no recortado): las flechas lo encuentran aunque tenga un espacio o una barra', /var E = _ctrAlEsc;/.test(src('modules/contratos.js')) && /var idE = E\(c\.id\);\s*\n\s*return '<tr data-s="'\+E\(s\)\+'" data-id="'\+idE\+'"/.test(src('modules/contratos.js')) && /data-id="CRED 12\/A&quot;x"/.test((S.creds = [{ id: 'CRED 12/A"x', cli: 'X', modelo: 'M', fecha: '2026-11-30', total: 1, estado: 'activo' }], String(ctx.PG.contratos()))));
 ctx.cerrarContratoOverlay();
 
 console.log('\n' + pass + ' OK · ' + fail + ' fallas');

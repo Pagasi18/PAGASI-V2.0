@@ -44,6 +44,10 @@ PG.contratos = function(){
   var recuperados = credsArchivados.filter(function(c){return c.estado==='recuperado' || c.estado==='recuperada';}).length;
   var cancelados = credsArchivados.filter(function(c){return c.estado==='cancelado';}).length;
 
+  // Regla del proyecto: todo texto que viene de la base se escapa al pintarlo (nombre del cliente, modelo,
+  // concesionario, número del contrato…) y ningún dato de la base va dentro de un onclick.
+  var E = _ctrAlEsc;
+
   return`<div class="page">
 
   ${pageBanner(
@@ -77,18 +81,21 @@ PG.contratos = function(){
         var fechaFmt = c.fecha ? parseFechaLocal(c.fecha).toLocaleDateString('es-VE',{day:'2-digit',month:'short',year:'2-digit'}) : '—';
         var concNom = (c.concesionarioId && typeof _concGetById==='function') ? ((_concGetById(c.concesionarioId)||{}).nombre||'') : '';
         var s = (c.id+' '+(c.cli||'')+' '+(c.modelo||'')+' '+concNom+' '+estLabel).toLowerCase().replace(/"/g,'');
-        // data-id: el orden del listado es el que siguen las flechas de «Ver contrato» (30-nov-2026)
-        return '<tr data-s="'+s+'" data-id="'+_ctrAlEsc(c.id)+'" style="cursor:pointer" onclick="openAmort(\''+c.id+'\')">'
-          +'<td class="tdm" style="font-family:var(--fd)">'+c.id+'</td>'
-          +'<td style="max-width:180px"><div class="tdm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+(c.cli||'')+'">'+(c.cli||'—')+'</div></td>'
-          +'<td class="tds">'+(c.modelo||'—')+'</td>'
-          +'<td class="tds" style="max-width:150px"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+concNom+'">'+(concNom||'—')+'</div></td>'
-          +'<td class="tds" style="font-family:var(--fd);font-size:11px;color:var(--ink3);white-space:nowrap">'+fechaFmt+'</td>'
-          +'<td style="font-family:var(--fd);font-weight:700;white-space:nowrap">'+fmt(c.total||0)+'</td>'
-          +'<td><span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:9.5px;font-weight:800;color:#fff;background:'+estColor+';white-space:nowrap">'+estLabel+'</span></td>'
+        // Todo lo que viene de la base va ESCAPADO, y el número del contrato viaja en data-id (los botones lo
+        // leen con this.dataset.id): ningún dato de la base va escrito dentro de un onclick (30-nov-2026).
+        // data-id: el orden del listado es el que siguen las flechas de «Ver contrato».
+        var idE = E(c.id);
+        return '<tr data-s="'+E(s)+'" data-id="'+idE+'" style="cursor:pointer" onclick="openAmort(this.dataset.id)">'
+          +'<td class="tdm" style="font-family:var(--fd)">'+idE+'</td>'
+          +'<td style="max-width:180px"><div class="tdm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+E(c.cli||'')+'">'+E(c.cli||'—')+'</div></td>'
+          +'<td class="tds">'+E(c.modelo||'—')+'</td>'
+          +'<td class="tds" style="max-width:150px"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+E(concNom)+'">'+E(concNom||'—')+'</div></td>'
+          +'<td class="tds" style="font-family:var(--fd);font-size:11px;color:var(--ink3);white-space:nowrap">'+E(fechaFmt)+'</td>'
+          +'<td style="font-family:var(--fd);font-weight:700;white-space:nowrap">'+E(fmt(c.total||0))+'</td>'
+          +'<td><span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:9.5px;font-weight:800;color:#fff;background:'+estColor+';white-space:nowrap">'+E(estLabel)+'</span></td>'
           +'<td onclick="event.stopPropagation()" style="white-space:nowrap;text-align:right"><div style="display:inline-flex;gap:4px">'
-            +'<button class="btn btn-g btn-xs" onclick="event.stopPropagation();verContratoById(\''+c.id+'\')" title="Ver contrato">Ver</button>'
-            +'<button class="btn btn-p btn-xs" onclick="descargarContratoPDFById(\''+c.id+'\')" title="Descargar PDF">↓ PDF</button>'
+            +'<button class="btn btn-g btn-xs" data-id="'+idE+'" onclick="event.stopPropagation();verContratoById(this.dataset.id)" title="Ver contrato">Ver</button>'
+            +'<button class="btn btn-p btn-xs" data-id="'+idE+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓ PDF</button>'
           +'</div></td>'
           +'</tr>';
       }).join('')}</tbody>
@@ -105,7 +112,7 @@ PG.contratos = function(){
         </div>
       </div>
       <div class="fgr c1" style="gap:9px;margin-top:12px">
-        <div class="fg"><label> Cliente / Crédito</label><select class="fs" id="sel-cred" onchange="onCredContratoChange()">${credsActivos.map(c=>`<option value="${c.id}">${c.id} — ${c.cli} · ${c.modelo}</option>`).join('')||'<option value="">— Sin créditos activos —</option>'}</select></div>
+        <div class="fg"><label> Cliente / Crédito</label><select class="fs" id="sel-cred" onchange="onCredContratoChange()">${credsActivos.map(c=>`<option value="${E(c.id)}">${E(c.id)} — ${E(c.cli)} · ${E(c.modelo)}</option>`).join('')||'<option value="">— Sin créditos activos —</option>'}</select></div>
         <div class="fg"><label> Tipo de documento</label><select class="fs" id="sel-tipo-doc" onchange="renderContrato()"><option value="protect">Financiamiento + Pagasi Protect — el que se firma hoy</option><option value="dra">Reserva de Dominio + Cesión — solo para reimprimir (31-ago a 6-sep-2026)</option><option value="contrato">Estructura anterior — solo para reimprimir (antes del 31-ago-2026)</option>${typeof _gaOpcionHtml==='function' ? _gaOpcionHtml(credsActivos[0]) : ''}</select></div>
       </div>
       <div style="margin-top:12px;padding:12px 14px;background:linear-gradient(135deg,rgba(37,99,235,.06),rgba(124,109,255,.03));border:1px solid rgba(37,99,235,.15);border-radius:10px;font-size:11.5px;color:var(--ink2);line-height:1.5">
@@ -140,10 +147,10 @@ PG.contratos = function(){
           return '<div class="li" style="">'
             +'<div class="li-ic" style="background:var(--gs)">CTR</div>'
             +'<div style="flex:1;min-width:0">'
-            +'<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+c.id+' — '+c.cli+'</div>'
-            +'<div style="font-size:10.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+c.modelo+' · '+c.fecha+(c.mora>0?' · <span style="color:var(--red);font-weight:700">Mora '+c.mora+'d</span>':'')+'</div>'
+            +'<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+E(c.id)+' — '+E(c.cli)+'</div>'
+            +'<div style="font-size:10.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+E(c.modelo)+' · '+E(c.fecha)+(c.mora>0?' · <span style="color:var(--red);font-weight:700">Mora '+E(c.mora)+'d</span>':'')+'</div>'
             +'</div>'
-            +'<button class="btn btn-g btn-xs" onclick="descargarContratoPDFById(\''+c.id+'\')" title="Descargar PDF">↓</button>'
+            +'<button class="btn btn-g btn-xs" data-id="'+E(c.id)+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓</button>'
             +'</div>';
         }).join(''):'<div style="text-align:center;padding:24px 10px;color:var(--ink3);font-size:12px"><span style="font-size:28px;display:block;margin-bottom:6px;opacity:.3"></span>Sin contratos activos</div>'}</div>
       </div>
@@ -160,10 +167,10 @@ PG.contratos = function(){
             return '<div class="li" style="background:var(--gs);opacity:.85;">'
               +'<div class="li-ic" style="background:var(--rim)">ARC</div>'
               +'<div style="flex:1;min-width:0">'
-              +'<div style="font-size:12px;font-weight:700;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+c.id+' — '+c.cli+'</div>'
-              +'<div style="font-size:10.5px;color:var(--ink3)">'+c.modelo+' · '+c.fecha+' · <span style="color:'+col+';font-weight:700">'+c.estado+'</span></div>'
+              +'<div style="font-size:12px;font-weight:700;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+E(c.id)+' — '+E(c.cli)+'</div>'
+              +'<div style="font-size:10.5px;color:var(--ink3)">'+E(c.modelo)+' · '+E(c.fecha)+' · <span style="color:'+col+';font-weight:700">'+E(c.estado)+'</span></div>'
               +'</div>'
-              +'<button class="btn btn-g btn-xs" onclick="descargarContratoPDFById(\''+c.id+'\')">↓</button>'
+              +'<button class="btn btn-g btn-xs" data-id="'+E(c.id)+'" onclick="descargarContratoPDFById(this.dataset.id)">↓</button>'
               +'</div>';
           }).join('')}</div>
         </details>
