@@ -85,4 +85,8 @@ const mc=src('micuenta.html');
 ok('portal: muestra el pago en bolívares a la tasa BCV del día y deja reportar un pago móvil en bolívares', /function enBsHtml\(usd\)/.test(mc) && /completado \? '' : enBsHtml\(monto\)/.test(mc) && /<option value="Pago móvil Bs">/.test(mc) && /id="pBs"/.test(mc));
 ok('portal: el comprobante sigue con los mismos campos que aceptan las Reglas (los Bs van en la referencia)', /referencia: refTxt,/.test(mc) && !/montoBs/.test(mc));
 
+// Adam y el contador, 30-nov-2026: al cobrar la tasa que sale puesta es el Euro BCV; se puede cambiar. Lo demás, como estaba.
+ok('al cobrar (Registrar Pago, Liquidación y Editar Pago) la tasa predeterminada es el Euro BCV', (src('logic/pagos.js').match(/mmEnganchar\(\{ p:'(p|liq|ep)', tasaPred:'eur',/g)||[]).length===3 && /if\(cfg\.tasaPred === 'eur'\)\{ var sp = _mmEl\(p \+ '_mmsel'\); if\(sp\) sp\.value = 'eur'; \}/.test(src('logic/multimoneda.js')));
+ok('depósitos, retiros y transferencias siguen con Dólar BCV primero, y las tres tasas siguen para elegir', !/tasaPred/.test(src('logic/cuentas.js')) && /<option value="usd">Dólar BCV<\/option><option value="eur">Euro BCV<\/option><option value="otra">Otra tasa<\/option>/.test(src('logic/multimoneda.js')));
+
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

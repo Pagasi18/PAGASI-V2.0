@@ -269,7 +269,7 @@ function openAddPago(preCredId){
   $('mft').innerHTML=`<button class="btn btn-g" onclick="closeM()">Cancelar</button><button class="btn btn-p" onclick="saveM()">Registrar Pago</button>`;
   $('ov').style.display='flex';
   // Multimoneda (11-nov-2026): si se recibe en una cuenta de bolívares, se escriben los Bs y la tasa (logic/multimoneda.js)
-  if(typeof mmEnganchar==='function') mmEnganchar({ p:'p', monto:'p_monto', cuentas:['p_forma'], fecha:'p_fecha', reinicia:['p_cred'], titulo:'Se recibe en una cuenta de bolívares: escribe lo que entró en Bs y elige la tasa' });
+  if(typeof mmEnganchar==='function') mmEnganchar({ p:'p', tasaPred:'eur', monto:'p_monto', cuentas:['p_forma'], fecha:'p_fecha', reinicia:['p_cred'], titulo:'Se recibe en una cuenta de bolívares: escribe lo que entró en Bs y elige la tasa' });
 }
 
 var _cuentas = ['Bancamiga Cta. 0172-xxxx','Banesco Cta. 0134-xxxx'];
@@ -1078,7 +1078,7 @@ function openLiquidarAnticipado(credId){
   $('mft').innerHTML='<button class="btn btn-g" onclick="closeM()">Cancelar</button><button class="btn btn-s" onclick="ejecutarLiquidacionAnticipada()">Liquidar ahora</button>';
   $('ov').style.display='flex';
   // Multimoneda (11-nov-2026): la liquidación recibida en una cuenta de bolívares
-  if(typeof mmEnganchar==='function') mmEnganchar({ p:'liq', monto:'liq_monto_final', cuentas:['liq_cuenta'], fecha:'liq_fecha', reinicia:['liq_descuento'], sinSaveFn:true, titulo:'Se recibe en una cuenta de bolívares: escribe lo que entró en Bs y elige la tasa' });
+  if(typeof mmEnganchar==='function') mmEnganchar({ p:'liq', tasaPred:'eur', monto:'liq_monto_final', cuentas:['liq_cuenta'], fecha:'liq_fecha', reinicia:['liq_descuento'], sinSaveFn:true, titulo:'Se recibe en una cuenta de bolívares: escribe lo que entró en Bs y elige la tasa' });
 }
 
 function updLiquidacionFinal(){
@@ -1541,7 +1541,7 @@ function openEditPago(pagoId){
     +'<button class="btn btn-p" onclick="saveM()">Guardar cambios</button>';
   $('ov').style.display='flex';
   // Multimoneda (11-nov-2026): un pago en una cuenta de bolívares se corrige en bolívares, con su tasa guardada
-  if(typeof mmEnganchar==='function') mmEnganchar({ p:'ep', monto:'ep_monto', cuentas:['ep_metodo'], fecha:'ep_fecha', registro:p, titulo:'Recibido en una cuenta de bolívares: los Bs que entraron y la tasa' });
+  if(typeof mmEnganchar==='function') mmEnganchar({ p:'ep', tasaPred:'eur', monto:'ep_monto', cuentas:['ep_metodo'], fecha:'ep_fecha', registro:p, titulo:'Recibido en una cuenta de bolívares: los Bs que entraron y la tasa' });
 }
 
 function confirmarPago(pagoId){

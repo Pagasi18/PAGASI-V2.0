@@ -177,6 +177,9 @@ function mmEnganchar(cfg){
   (cfg.reinicia || []).forEach(function(id){ var e = _mmEl(id); if(e && e.addEventListener) ['change', 'input'].forEach(function(ev){ e.addEventListener(ev, function(){ setTimeout(function(){ if(mmActivo(p)){ var b = _mmEl(p + '_mmbs'); if(b) b.value = ''; mmCalc(p); } }, 0); }); }); });
   // En los cambios de moneda los dólares también se escriben: la tasa sale de dividir
   if(cfg.libre && elM.addEventListener) elM.addEventListener('input', function(){ if(st.propio || !mmActivo(p)) return; var bs = parseFloat((_mmEl(p + '_mmbs') || {}).value) || 0, usd = parseFloat(elM.value) || 0; if(bs > 0 && usd > 0){ var t = _mmEl(p + '_mmtasa'), s = _mmEl(p + '_mmsel'); if(t) t.value = String(Math.round(bs / usd * 10000) / 10000); if(s) s.value = 'otra'; st.fuente = 'manual'; mmPintar(p); } });
+  // Tasa que sale puesta al abrir (Adam y el contador, 30-nov-2026: "siempre se está cobrando a tasa euro… esa tiene que
+  // ser la predeterminada cuando se cobra. Pero si yo deseo cambiarlo y poner otra tasa, me tiene que permitir")
+  if(cfg.tasaPred === 'eur'){ var sp = _mmEl(p + '_mmsel'); if(sp) sp.value = 'eur'; }
   // Lo que ya estaba guardado en bolívares vuelve a salir tal cual, con su tasa
   var r = cfg.registro;
   if(mmEsBs(r)){
