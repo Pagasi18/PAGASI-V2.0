@@ -107,7 +107,7 @@ avisos.length = 0; pon('m_placa', ''); let rv = S.saveFn();
 ok('...y con la placa vacía sigue (lo que frena ya es otra cosa, no la placa)', !/placa/i.test(avisos.join(' ')));
 ok('la solicitud usa la misma casilla con su lista y revisa la placa al seguir (el porqué queda en rojo debajo de la casilla)', /placaCampoHtml\('wz_placa', \(WZ && WZ\.wz_placa\) \|\| ''\)/.test(creditos) && !/_wzFg\('Placa/.test(creditos)
   && /var _ePlaca = placaRevisarCampo\('wz_placa'\); if\(_ePlaca\)\{ toast\(_ePlaca,'error'\);[^\n]*return false; \} \}\s*\n\s*WZ\.vin = g\('wz_vin'\); WZ\.color = g\('wz_color'\); WZ\.placa = g\('wz_placa'\);/.test(creditos));
-ok('...al escoger una moto del inventario, o al quitarla, la lista sigue a la placa', /_setInp\('wz_placa',\s+moto\.placa\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos)
+ok('...al escoger una moto del inventario, o al quitarla, la lista sigue a la placa', /_setInp\('wz_placa', _placaTrae\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos)
   && /if\(el\) el\.value = '';\s*\n\s*\}\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos));
 // Revisión independiente: el asistente guarda en el borrador del crédito (que va a la base) toda lista cuyo id empiece por wz_
 ok('la lista de la placa NO se guarda en la base: su id no empieza por wz_ y el asistente no la recoge', !/wz_placa_zona/.test(creditos) && !/wz_placa_zona/.test(motos) && /id="zona_' \+ id \+ '"/.test(motos) && /select\[id\^="wz_"\]/.test(creditos) && !/^wz_/.test('zona_wz_placa'));

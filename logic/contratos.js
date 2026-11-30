@@ -219,12 +219,17 @@ function _avisarSerialesContrato(credId){
     var m = (S.motos||[]).find(function(x){ return String(x.id)===String(c.motoId); }) || {};
     var avisos = [];
     [['serial de chasis', _datoReal(c.serialChasis) || _datoReal(c.vin), _datoReal(m.serialChasis) || _datoReal(m.vin)],
-     ['serial de motor', _datoReal(c.serialMotor), _datoReal(m.serialMotor)],
-     ['placa', _datoReal(c.placa), _datoReal(m.placa)]].forEach(function(x){
+     ['serial de motor', _datoReal(c.serialMotor), _datoReal(m.serialMotor)]].forEach(function(x){
       var enCred = x[1], enMoto = x[2];
       if(!enCred && enMoto) avisos.push('el '+x[0]+' salió de la ficha de la moto');
       else if(enCred && enMoto && enCred.toUpperCase()!==enMoto.toUpperCase()) avisos.push('el '+x[0]+' del crédito ('+enCred+') no coincide con el de la moto ('+enMoto+')');
     });
+    // La placa (30-nov-2026): se compara como en el resto del sistema (sin espacios ni guiones) y, si de verdad
+    // son dos distintas, se dice dónde se arregla: en «Editar solicitud» salen las dos para escoger.
+    var plCred = _datoReal(c.placa), plMoto = _datoReal(m.placa);
+    if(!plCred && plMoto) avisos.push('la placa salió de la ficha de la moto');
+    else if(plCred && plMoto && (typeof placaClave==='function' ? placaClave(plCred)!==placaClave(plMoto) : plCred.toUpperCase()!==plMoto.toUpperCase()))
+      avisos.push('la placa del crédito ('+plCred+') no coincide con la de la moto ('+plMoto+'): escoge la correcta en «Editar solicitud» o en la ficha de la moto');
     if(avisos.length && typeof toast==='function') toast('Revisa el contrato: '+avisos.join(' · '),'info');
   }catch(e){}
 }

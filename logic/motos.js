@@ -22,10 +22,13 @@ function placaValida(v, zona){ return placaZona(zona).patron.test(placaLimpia(v)
 // De qué lista es una placa ya escrita (para abrir la ficha con la lista en su sitio)
 function placaZonaDe(v){ return PLACA_ZONAS[1].patron.test(placaLimpia(v)) ? 'margarita' : 'nacional'; }
 // ¿Esa placa ya está guardada en alguna moto o crédito? Las ya cargadas no se tocan.
+// También cuenta la que una moto o un crédito tenía justo antes de su última corrección (placaAnterior): desde
+// que la corrección se copia a los dos sitios, una placa vieja reemplazada por error ya no quedaba guardada en
+// ninguno y no se podía volver a poner (revisión independiente del 30-nov-2026).
 function placaYaGuardada(v){
   var p = placaLimpia(v);
   if(!p || typeof S === 'undefined' || !S) return false;
-  var es = function(x){ return !!x && !x.eliminado && placaLimpia(x.placa) === p; };
+  var es = function(x){ return !!x && !x.eliminado && (placaLimpia(x.placa) === p || placaLimpia(x.placaAnterior) === p); };
   return (S.motos || []).some(es) || (S.creds || []).some(es);
 }
 // '' si se puede guardar; si no, la frase para la persona
@@ -55,7 +58,9 @@ function placaCampoHtml(id, valor){
     + '<select class="fs" id="zona_' + id + '" aria-label="Formato de la placa" onchange="placaSync(\'' + id + '\')" style="flex:1 1 200px;min-width:0;width:auto">'
     + PLACA_ZONAS.map(function(x){ return '<option value="' + x.id + '"' + (x.id === z.id ? ' selected' : '') + '>' + x.nombre + '</option>'; }).join('') + '</select>'
     + '<input class="fi" id="' + id + '" type="text" value="' + _placaEsc(valor) + '" placeholder="' + z.ejemplo + '" maxlength="10" autocomplete="off" autocapitalize="characters" oninput="placaSync(\'' + id + '\')" style="flex:1 1 110px;min-width:0;width:auto">'
-    + '</div><div id="' + id + '_msg" style="font-size:11px;line-height:1.4;margin-top:4px">' + placaAyudaHtml(valor, z.id) + '</div>';
+    + '</div><div id="' + id + '_msg" style="font-size:11px;line-height:1.4;margin-top:4px">' + placaAyudaHtml(valor, z.id) + '</div>'
+    // Si el crédito y la ficha de la moto ya tenían guardadas dos placas distintas, aquí salen las dos (más abajo)
+    + '<div id="' + id + '_dos">' + placaDosHtml(id, valor) + '</div>';
 }
 // Al escribir o al cambiar la lista: el ejemplo de la casilla y la ayuda. Con deducir = true (cuando es el
 // sistema el que llena o vacía la placa, p. ej. al escoger otra moto del inventario) la lista se pone sola según
@@ -73,6 +78,7 @@ function placaSync(id, deducir, conError){
     if(er && er.parentNode) er.parentNode.removeChild(er);
     if(inp.removeAttribute){ inp.removeAttribute('aria-invalid'); inp.removeAttribute('aria-describedby'); }
   }
+  placaDosPintar(id);   // el recuadro de las dos placas sigue a lo que hay en la casilla
 }
 // Antes de guardar: devuelve la frase del error ('' si está bien). Una placa NUEVA que cumple queda limpia en la
 // casilla (sin espacios ni guiones); la que ya estaba guardada no se toca aunque cumpla (si no, la ficha de la
@@ -85,6 +91,156 @@ function placaRevisarCampo(id){
   if(!e && placaValida(inp.value, zona) && !placaYaGuardada(inp.value)) inp.value = placaLimpia(inp.value);
   placaSync(id, false, !!e);
   return e;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// UNA SOLA PLACA: el crédito y su moto llevan la misma (30-nov-2026)
+// ══════════════════════════════════════════════════════════════════
+// La placa se guarda en dos sitios (el crédito y la ficha de la moto) y cada uno se corregía por su lado: la
+// corrección hecha en «Editar solicitud» no llegaba a la moto —y la siguiente edición traía otra vez la vieja—,
+// y la hecha en la ficha de la moto no llegaba al contrato, que usa la del crédito (lo encontró la revisión
+// independiente del 30-nov-2026). Decisión de Adam: al guardar la placa en cualquiera de los dos sitios se copia
+// sola al otro y queda anotada la anterior; las que YA estaban distintas no se cambian solas: se muestran las
+// dos y la persona escoge. Los seriales y el VIN no entran aquí: ahí una diferencia puede querer decir que el
+// crédito apunta a otra moto (Créditos → «Reparar motos»).
+
+// Para comparar dos placas: sin espacios ni guiones, y «—», «N/A», «S/N»… cuentan como vacía
+function placaClave(v){
+  var t = String(v == null ? '' : v).trim();
+  if(typeof _datoReal === 'function') t = _datoReal(t);
+  return placaLimpia(t);
+}
+// Los créditos que llevan esta moto: los mismos que cuenta el inventario (esCreditoVigenteParaInventario). Entran
+// el activo, el que está en mora, el que espera aprobación y el ya pagado («completado»: su carta de finiquito
+// lleva la placa). Un crédito cancelado (así queda el que se elimina o se rechaza), recuperado o rechazado ya
+// no lleva la moto: no se le toca la placa ni se ofrece en el recuadro de las dos placas.
+function placaCreditosDeMoto(motoId){
+  if(motoId == null || String(motoId) === '' || typeof S === 'undefined' || !S) return [];
+  return (S.creds || []).filter(function(c){ return c && !c.eliminado && c.motoId != null && String(c.motoId) === String(motoId) && esCreditoVigenteParaInventario(c); });
+}
+// Cuando la copia no se hace, que quede en el registro de actividad (el aviso en pantalla dura tres segundos)
+function _placaNoCopiada(modulo, id, det){ if(typeof logActividad === 'function') logActividad('placa_no_copiada', modulo, String(id), det); }
+function _placaQuien(){ return (typeof S !== 'undefined' && S && S.currentUser && (S.currentUser.nombre || S.currentUser.email)) || 'Admin'; }
+// Lo que se anota en la ficha (del crédito o de la moto) cuando se le reemplaza una placa que ya tenía
+function placaRastro(antes, desde){
+  return { placaAnterior: antes || '', placaCorregidaPor: _placaQuien(), placaCorregidaEn: new Date().toISOString(), placaCorregidaDesde: desde || '' };
+}
+var _PLACA_RASTRO = ['placaAnterior', 'placaCorregidaPor', 'placaCorregidaEn', 'placaCorregidaDesde'];
+
+// Del crédito a la ficha de su moto. quiso = la persona cambió la placa o escogió una de las dos; sin eso no se
+// toca nada (dos placas que ya estaban distintas se quedan como están). Una placa vacía en el crédito no borra
+// la de la moto. Devuelve { hecho:true, antes, moto } o { hecho:false, porque } — porque 'otros': otro crédito
+// lleva esa misma moto y no se sabe de cuál de los dos es la placa.
+function placaLlevarAMoto(cred, quiso){
+  var no = { hecho: false };
+  if(!cred || !quiso || cred.motoId == null || String(cred.motoId) === '' || typeof S === 'undefined' || !S) return no;
+  var m = (S.motos || []).find(function(x){ return x && !x.eliminado && String(x.id) === String(cred.motoId); });
+  if(!m) return no;
+  var pc = placaClave(cred.placa), pm = placaClave(m.placa);
+  if(!pc || pc === pm) return no;
+  var otros = placaCreditosDeMoto(m.id).filter(function(c){ return String(c.id) !== String(cred.id); });
+  if(otros.length){
+    _placaNoCopiada('motos', m.id, { porque: 'la moto está en otro crédito', credito: cred.id, otros: otros.map(function(c){ return c.id; }), placaCredito: cred.placa, placaMoto: m.placa || '' });
+    return { hecho: false, porque: 'otros', otros: otros, moto: m };
+  }
+  var antes = m.placa || '';
+  m.placa = cred.placa;
+  if(placaClave(antes)) Object.assign(m, placaRastro(antes, 'crédito ' + cred.id));
+  if(typeof DB !== 'undefined' && DB && DB.saveMoto) DB.saveMoto(m);
+  if(typeof logActividad === 'function') logActividad('placa_corregida', 'motos', String(m.id), { antes: antes, ahora: m.placa, credito: cred.id, desde: 'solicitud' });
+  return { hecho: true, antes: antes, moto: m };
+}
+// De la ficha de la moto a su crédito. Igual que en la solicitud, una placa vacía no borra la del otro lado:
+// dejar la ficha de la moto sin placa NO se la quita al crédito, que es la que llevan el contrato, el GPS y la
+// carta de finiquito (antes de la revisión del 30-nov-2026 sí la quitaba, y sin preguntar). Devuelve lo mismo
+// — porque 'vacia': la ficha quedó sin placa y el crédito conserva la suya; 'varios': la moto está en más de
+// un crédito; 'permiso': el vendedor de concesionario solo puede tocar un crédito que siga en revisión (lo
+// demás lo rechazan las Reglas de la base).
+function placaLlevarACredito(moto, quiso){
+  var no = { hecho: false };
+  if(!moto || !quiso) return no;
+  var creds = placaCreditosDeMoto(moto.id), pm = placaClave(moto.placa);
+  if(!creds.some(function(c){ return placaClave(c.placa) !== pm; })) return no;
+  if(!pm) return { hecho: false, porque: 'vacia', creds: creds.filter(function(c){ return !!placaClave(c.placa); }) };
+  if(creds.length > 1){
+    _placaNoCopiada('motos', moto.id, { porque: 'la moto está en más de un crédito', creditos: creds.map(function(c){ return c.id; }), placaMoto: moto.placa });
+    return { hecho: false, porque: 'varios', creds: creds };
+  }
+  var c = creds[0];
+  if(typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole() && c.estado !== 'pendiente_revision'){
+    _placaNoCopiada('creditos', c.id, { porque: 'el vendedor de concesionario no puede cambiar un crédito que ya no está en revisión', moto: String(moto.id), placaMoto: moto.placa, placaCredito: c.placa || '' });
+    return { hecho: false, porque: 'permiso', cred: c };
+  }
+  var antes = c.placa || '';
+  var u = { placa: moto.placa || '' };
+  if(placaClave(antes)) Object.assign(u, placaRastro(antes, 'moto ' + (typeof motoNum === 'function' ? motoNum(moto) : moto.id)));
+  Object.assign(c, u);
+  if(typeof DB !== 'undefined' && DB && DB.updateCred) DB.updateCred(c.id, u);
+  if(typeof logActividad === 'function') logActividad('placa_corregida', 'creditos', String(c.id), { antes: antes, ahora: u.placa, moto: String(moto.id), desde: 'ficha de la moto' });
+  return { hecho: true, antes: antes, cred: c };
+}
+
+// ── Cuando ya estaban distintas: se muestran las dos y la persona escoge ──
+// Por casilla ('wz_placa' o 'm_placa'): { cred, moto, credId, motoNum, elegida }. No se guarda en ningún lado:
+// vive mientras la ventana está abierta.
+var _placaDos = {};
+// Las dos placas de un crédito y su moto, si las dos están puestas y no son la misma (si no, null)
+function placaDosDe(cred, moto){
+  if(!cred || !moto) return null;
+  var pc = placaClave(cred.placa), pm = placaClave(moto.placa);
+  if(!pc || !pm || pc === pm) return null;
+  // Si además no cuadran el VIN o los seriales, puede que el crédito apunte a otra moto: se dice en el recuadro
+  var otros = (typeof _idsQueNoCuadran === 'function') ? _idsQueNoCuadran(cred, moto).filter(function(x){ return x.campo !== 'placa'; }).map(function(x){ return x.campo; }) : [];
+  return { cred: String(cred.placa).trim(), moto: String(moto.placa).trim(), credId: String(cred.id), motoNum: (typeof motoNum === 'function' ? motoNum(moto) : String(moto.id)), otros: otros.join(', '), elegida: null };
+}
+// Fija (o quita, con null) las dos placas de una casilla. Si son las mismas que ya estaban, se conserva lo
+// escogido: en la solicitud el paso 3 se vuelve a pintar al ir y venir del paso 4.
+function placaDosFijar(id, d){
+  var a = _placaDos[id];
+  if(!d){ delete _placaDos[id]; return; }
+  if(a && a.credId === d.credId && a.cred === d.cred && a.moto === d.moto){ a.otros = d.otros; return; }
+  _placaDos[id] = d;
+}
+// valor = lo que hay (o va a haber) en la casilla; si no se pasa, se lee de la pantalla
+function placaDosHtml(id, valor){
+  var d = _placaDos[id];
+  if(!d) return '';
+  if(valor === undefined && typeof document !== 'undefined'){ var inp = document.getElementById(id); valor = inp ? inp.value : ''; }
+  var eligio = d.elegida != null && placaClave(d.elegida) === placaClave(valor);
+  var boton = function(placa, de){
+    var on = eligio && placaClave(placa) === placaClave(d.elegida);
+    // la placa viaja en data-…, nunca dentro del onclick (regla del proyecto)
+    return '<button type="button" class="btn ' + (on ? 'btn-p' : 'btn-g') + ' btn-xs" data-casilla="' + _placaEsc(id) + '" data-placa="' + _placaEsc(placa) + '" onclick="placaElegir(this)" style="max-width:100%;height:auto;white-space:normal;text-align:left;line-height:1.3">'
+      + (on ? '✓ ' : '') + '<b>' + _placaEsc(placa) + '</b> · ' + _placaEsc(de) + '</button>';
+  };
+  return '<div style="margin-top:6px;padding:9px 10px;border:1px solid var(--amber);border-radius:10px;font-size:11.5px;line-height:1.45">'
+    + '<div style="font-weight:800;color:var(--amber)">Esta moto tiene guardadas dos placas distintas</div>'
+    + '<div style="color:var(--ink3);margin:2px 0 7px">Escoge la correcta: al guardar queda en el crédito y en la ficha de la moto.</div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + boton(d.cred, 'crédito ' + d.credId) + boton(d.moto, 'ficha de la moto ' + d.motoNum) + '</div>'
+    + (d.otros ? '<div style="color:var(--red);font-weight:700;margin-top:7px">Ojo: tampoco coincide el ' + _placaEsc(d.otros) + '. Puede que este crédito apunte a otra moto: revísalo en Créditos → «Reparar motos» antes de escoger.</div>' : '')
+    + '<div style="color:var(--ink3);margin-top:7px">' + (eligio
+        ? 'Al guardar, <b>' + _placaEsc(d.elegida) + '</b> queda en los dos sitios.'
+        : 'Si no escoges, cada una se queda como está. Si escribes otra, esa queda en los dos sitios.') + '</div>'
+    + '</div>';
+}
+function placaDosPintar(id){
+  if(typeof document === 'undefined') return;
+  var caja = document.getElementById(id + '_dos');
+  if(caja) caja.innerHTML = placaDosHtml(id);
+}
+// Clic en una de las dos: va a la casilla y queda anotado que la persona escogió
+function placaElegir(btn){
+  var id = (btn && btn.dataset && btn.dataset.casilla) || '', d = _placaDos[id];
+  var inp = (typeof document !== 'undefined') ? document.getElementById(id) : null;
+  if(!d || !inp) return;
+  inp.value = btn.dataset.placa;
+  d.elegida = btn.dataset.placa;
+  placaSync(id, true);   // la lista sigue a la placa, y el recuadro se repinta con la escogida marcada
+}
+// ¿La persona escogió una de las dos y es la que sigue en la casilla? (si después escribió otra, ya no)
+function placaEligio(id, valor){
+  var d = _placaDos[id];
+  return !!(d && d.elegida != null && placaClave(d.elegida) === placaClave(valor));
 }
 
 // Logica de motos e inventario.
@@ -271,6 +427,13 @@ var _MPAGO_PREFIX = 'mpago';
 
 function openAddMoto(id=null){
   const m=id?S.motos.find(x=>String(x.id)===String(id)):null,ed=!!m;
+  // (30-nov-2026) Si esta moto y su crédito ya tenían guardadas dos placas distintas, salen las dos bajo la
+  // casilla para escoger. Se arranca de cero cada vez que se abre la ficha.
+  placaDosFijar('m_placa', null);
+  if(ed){
+    var _credsPlaca = placaCreditosDeMoto(m.id);
+    if(_credsPlaca.length === 1) placaDosFijar('m_placa', placaDosDe(_credsPlaca[0], m));
+  }
   setMicon('moto');
   $('mtt').textContent=ed?'Editar Moto':'Nueva Unidad al Inventario';
   $('msb').textContent=ed?m.modelo:'Unidad física — VIN, color, estado';
@@ -444,13 +607,35 @@ function openAddMoto(id=null){
       if(!_val.ok){ toast(_val.error,'error'); return false; }
       _pagosMoto = _val.pagos;
     }
+    // (30-nov-2026) Una sola placa. Al editar: lo anotado de una corrección anterior no se pierde (esta ficha
+    // se guarda entera, con solo lo que hay en el formulario), y si aquí se reemplaza una placa que ya tenía,
+    // queda anotada la anterior.
+    var _placaAntes = ed ? (m.placa || '') : '';
+    var _placaCambio = ed && placaClave(obj.placa) !== placaClave(_placaAntes);
+    var _placaQuiso = _placaCambio || (ed && placaEligio('m_placa', obj.placa));
+    if(ed){
+      _PLACA_RASTRO.forEach(function(k){ if(m[k] != null) obj[k] = m[k]; });
+      if(_placaCambio && placaClave(_placaAntes)){
+        Object.assign(obj, placaRastro(_placaAntes, 'ficha de la moto'));
+        if(typeof logActividad==='function') logActividad('placa_corregida','motos',String(obj.id),{antes:_placaAntes, ahora:obj.placa, desde:'ficha de la moto'});
+      }
+    }
     if(ed){const i=S.motos.findIndex(x=>String(x.id)===String(m.id));if(i>=0){S.motos[i]=obj;}else{S.motos.push(obj);}}else S.motos.push(obj);
     DB.saveMoto(obj);
+    // ...y la placa va también al crédito que lleva esta moto: el contrato, el GPS y la carta de finiquito usan
+    // la del crédito. Solo si aquí se cambió, o si la persona escogió una de las dos que ya estaban distintas.
+    var _placaRes = ed ? placaLlevarACredito(obj, _placaQuiso) : { hecho:false };
+    var _placaDice = '';
+    if(_placaRes.hecho) _placaDice = ' · la placa '+obj.placa+' quedó también en el crédito '+_placaRes.cred.id + (_placaRes.antes ? ' (antes '+_placaRes.antes+')' : '');
+    else if(_placaRes.porque==='vacia' && _placaRes.creds.length) _placaDice = ' · el crédito '+_placaRes.creds.map(function(c){ return c.id+' conserva su placa '+c.placa; }).join(', ');
+    else if(_placaRes.porque==='varios') toast('Esta moto aparece en más de un crédito ('+_placaRes.creds.map(function(c){ return c.id; }).join(', ')+'): la placa no se copió a ninguno. Revísalo en Créditos → «Reparar motos».','warn');
+    else if(_placaRes.porque==='permiso') toast('La placa del crédito '+_placaRes.cred.id+' no se cambió: ese crédito ya no está en revisión. Avísale a la oficina.','warn');
+    placaDosFijar('m_placa', null);
     // ── Crear egresos + movimientos por la compra de la moto (solo nueva) ──
     if(!ed && _pagosMoto && _pagosMoto.length){
       _mpagoCrearGastos(obj, _pagosMoto, {fecha: hoyLocalISO(), ids: _idsGasto});
     }
-    closeM();nav('motos');toast(ed?'Moto actualizada':'✓ Moto agregada','success');return true;
+    closeM();nav('motos');toast(ed?'Moto actualizada'+_placaDice:'✓ Moto agregada','success');return true;
     }); // end Promise.all(nextMotoIdAsync, nextEgresoIdsAsync)
   };
   $('mft').innerHTML=`<button class="btn btn-g" onclick="closeM()">Cancelar</button><button class="btn btn-p" onclick="saveM()">Guardar</button>`;

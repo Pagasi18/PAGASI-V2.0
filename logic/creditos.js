@@ -398,6 +398,8 @@ function openAddCred(motoId=null){
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2000;background:var(--bg);overflow-y:auto;display:none';
     document.body.appendChild(overlay);
   }
+  // El recuadro de «dos placas distintas» (logic/motos.js) es de cada apertura: no se hereda del crédito anterior
+  if(typeof placaDosFijar==='function') placaDosFijar('wz_placa', null);
   WZ = { step:1, totalSteps:4, score:0, f1:0,f2:0,f3:0,f4:0,f5:0, cuota:0,ratio:0,monto:0,precio:0,plazo:0,ini:0,ing:0 };
   // La comisión es de quien hace la venta. Se apunta desde el primer paso, no al pintar
   // el tercero: si alguien guardaba sin pasar por ahí, el crédito quedaba sin dueño.
@@ -441,6 +443,7 @@ function _wzClose(){
   if(ov) ov.style.display = 'none';
   document.body.style.overflow = '';
   window._wzEditando = null; // limpiar modo edición al cerrar
+  if(typeof placaDosFijar==='function') placaDosFijar('wz_placa', null);
   if(typeof pgMobileWizardClosed==='function')pgMobileWizardClosed();
 }
 
@@ -1698,10 +1701,26 @@ function _wzPickMotoInv(sel){
     if(_veniaDeInv){ WZ.motoModelo=''; _wzLimpiarDatosMoto(); }
     if(wrap) wrap.style.display='none';
     if(typeof _wzMpagoSync==='function') _wzMpagoSync();
+    _wzPlacaDos();
     _wzScore(); return;
   }
   // Cambiar de una moto a otra tampoco puede arrastrar VIN, placa ni seriales
   if(_veniaDeInv && String(_veniaDeInv) !== String(sel.value)) _wzLimpiarDatosMoto();
+  // (30-nov-2026) La placa que ya está en la casilla no se pisa con la de la ficha de la moto cuando la moto es
+  // la MISMA que ya estaba elegida. Esta función corre sola cada vez que se pinta el paso 3 (al abrir «Editar
+  // solicitud» y al volver del paso 4), y antes dejaba la placa de la ficha de la moto encima de la que la
+  // persona acababa de corregir: el crédito regresaba a la placa vieja sin que nadie lo decidiera. Con la casilla
+  // vacía, u otra moto, se sigue trayendo la de la ficha.
+  var _mismaMoto = !!_veniaDeInv && String(_veniaDeInv) === String(sel.value);
+  var _elPlacaWz = document.getElementById('wz_placa');
+  var _placaPuesta = _mismaMoto ? String((_elPlacaWz ? _elPlacaWz.value : (WZ.wz_placa || WZ.placa)) || '').trim() : '';
+  if(!placaClave(_placaPuesta)) _placaPuesta = '';   // «—», «N/A»… cuentan como casilla vacía
+  // Con la casilla vacía se trae la placa de la ficha de la moto... salvo que se esté editando un crédito y esta
+  // sea la moto que ese crédito ya tenía: ahí va primero la placa del CRÉDITO. Si no, bastaba vaciar la casilla y
+  // volver del paso 4, o escoger otra moto (o «Ninguna») y regresar a la suya, para que entrara la de la ficha de
+  // la moto y, al guardar, el crédito cambiara de placa sin que nadie escogiera (revisión del 30-nov-2026).
+  var _credEdPlaca = window._wzEditando ? (S.creds||[]).find(function(x){ return x && x.id===window._wzEditando; }) : null;
+  var _placaDelCred = (_credEdPlaca && _credEdPlaca.motoId != null && String(_credEdPlaca.motoId) === String(sel.value) && placaClave(_credEdPlaca.placa)) ? String(_credEdPlaca.placa).trim() : '';
   var opt = sel.options[sel.selectedIndex];
   var precio = parseFloat(opt.getAttribute('data-precio')||0);
   var moto = S.motos.find(function(m){ return String(m.id)===String(sel.value); });
@@ -1720,11 +1739,13 @@ function _wzPickMotoInv(sel){
     var _scInv = document.getElementById('wz_concesionario_id'); if(_scInv) _scInv.value = moto.concesionarioId;
   }
   // Precargar campos de la moto en WZ para que _wzFg los muestre
+  // La placa: lo que ya está en la casilla; si está vacía, la del crédito que se edita (si esta es su moto); si no, la de la ficha
+  var _placaTrae = _placaPuesta || _placaDelCred || (moto ? (moto.placa || '') : '');
   if(moto){
     WZ.wz_marca        = moto.marca        || '';
     WZ.wz_color        = moto.color        || '';
     WZ.wz_vin          = moto.vin          || '';
-    WZ.wz_placa        = moto.placa        || '';
+    WZ.wz_placa        = _placaTrae;
     WZ.wz_anio         = moto.anio         || '';
     WZ.wz_serial_motor = moto.serialMotor  || '';
     WZ.wz_serial_chasis= moto.serialChasis || '';
@@ -1733,7 +1754,7 @@ function _wzPickMotoInv(sel){
     WZ.marca        = moto.marca        || '';
     WZ.color        = moto.color        || '';
     WZ.vin          = moto.vin          || '';
-    WZ.placa        = moto.placa        || '';
+    WZ.placa        = _placaTrae;
     WZ.anio         = moto.anio         || '';
     WZ.serialMotor  = moto.serialMotor  || '';
     WZ.serialChasis = moto.serialChasis || '';
@@ -1745,8 +1766,9 @@ function _wzPickMotoInv(sel){
     _setInp('wz_marca',         moto.marca);
     _setInp('wz_color',         moto.color);
     _setInp('wz_vin',           moto.vin);
-    _setInp('wz_placa',         moto.placa);
-    if(typeof placaSync==='function') placaSync('wz_placa', true);   // la lista sigue a la placa de esta moto (o vuelve a Nacional si no tiene)
+    _wzPlacaDos();   // si el crédito y la ficha de esta moto ya tenían dos placas distintas, se muestran las dos
+    if(!_placaPuesta) _setInp('wz_placa', _placaTrae);
+    if(typeof placaSync==='function') placaSync('wz_placa', true);   // la lista sigue a la placa que quedó en la casilla (o vuelve a Nacional si no hay)
     _setInp('wz_anio',          moto.anio);
     _setInp('wz_serial_motor',  moto.serialMotor);
     _setInp('wz_serial_chasis', moto.serialChasis);
@@ -1757,6 +1779,20 @@ function _wzPickMotoInv(sel){
   _wzMpagoSync();
   _wzActualizarFinPreview(precio);
   _wzScore();
+}
+
+// Al EDITAR un crédito cuya placa y la de la ficha de su moto ya estaban distintas, debajo de la casilla salen
+// las dos para escoger (logic/motos.js, «una sola placa»). Solo con la moto que el crédito ya tenía guardada.
+function _wzPlacaDos(){
+  if(typeof placaDosFijar!=='function') return;
+  var d = null, ed = window._wzEditando;
+  if(ed && WZ && WZ.motoInvId != null && String(WZ.motoInvId) !== ''){
+    var c = (S.creds||[]).find(function(x){ return x && x.id===ed; });
+    var m = (S.motos||[]).find(function(x){ return x && !x.eliminado && String(x.id)===String(WZ.motoInvId); });
+    if(c && m && String(c.motoId)===String(m.id)) d = placaDosDe(c, m);
+  }
+  placaDosFijar('wz_placa', d);
+  placaDosPintar('wz_placa');
 }
 
 // ── Vendedor de la solicitud (para atribuir la comisión de venta) ──
@@ -3181,6 +3217,15 @@ function _wzGuardar(){
       // ── Resolver la moto de forma consistente (evita renombrar la moto y motos huérfanas) ──
       var _oldMotoId = S.creds[_ei].motoId||null;
       var _newMotoId = (WZ.motoInvId!=null && String(WZ.motoInvId)!=='') ? WZ.motoInvId : _oldMotoId;
+      // (30-nov-2026) Una sola placa. Si en esta edición el crédito pasa a OTRA moto, su placa es la que quedó
+      // en la casilla (la de la moto nueva, o vacía): antes, si la moto nueva no tenía placa, el crédito se
+      // quedaba con la de la moto anterior. Con la misma moto sigue igual: casilla vacía = no se toca.
+      var _placaAntesCred = S.creds[_ei].placa||'';
+      var _motoCambio = String(_newMotoId||'') !== String(_oldMotoId||'');
+      var _placaNueva = _motoCambio ? (WZ.placa||'') : (WZ.placa||_placaAntesCred||'');
+      var _placaCambio = placaClave(_placaNueva) !== placaClave(_placaAntesCred);
+      // ¿La persona decidió algo sobre la placa? La cambió, o escogió una de las dos que ya estaban distintas
+      var _placaQuiso = _placaCambio || placaEligio('wz_placa', _placaNueva);
       var _motoRec = _newMotoId ? S.motos.find(function(m){return String(m.id)===String(_newMotoId);}) : null;
       // El modelo del crédito SIEMPRE se deriva de la moto vinculada (no de WZ, que puede
       // arrastrar un valor viejo). Así el "nombre de la moto" del crédito nunca se despega
@@ -3235,7 +3280,9 @@ function _wzGuardar(){
         vin: WZ.vin||S.creds[_ei].vin||'',
         color: WZ.color||S.creds[_ei].color||'',
         anio: WZ.anio||S.creds[_ei].anio||'',
-        placa: WZ.placa||S.creds[_ei].placa||'',
+        placa: _placaNueva,
+        // si se reemplaza una placa que ya tenía, queda anotada la anterior
+        ...((_placaCambio && placaClave(_placaAntesCred)) ? placaRastro(_placaAntesCred, 'Editar solicitud') : {}),
         serialMotor: WZ.serialMotor||S.creds[_ei].serialMotor||'',
         serialChasis: WZ.serialChasis||S.creds[_ei].serialChasis||'',
         gpsNum: WZ.gpsNum||S.creds[_ei].gpsNum||'',
@@ -3383,6 +3430,15 @@ function _wzGuardar(){
           }
         }
       }catch(_e){ console.warn('re-vinculo moto (edit):', _e && _e.message); }
+      // (30-nov-2026) Una sola placa: la que quedó en el crédito va también a la ficha de su moto, con la
+      // anterior anotada. Solo si la persona la cambió o escogió; dos placas que ya estaban distintas y que
+      // nadie tocó se quedan como están.
+      try{
+        if(_placaCambio && typeof logActividad==='function') logActividad('placa_corregida','creditos',String(_editId),{antes:_placaAntesCred, ahora:_placaNueva, desde:'Editar solicitud'});
+        var _placaRes = placaLlevarAMoto(S.creds[_ei], _placaQuiso);
+        if(_placaRes.hecho) toast('Placa '+_placaNueva+': quedó también en la ficha de la moto '+motoNum(_placaRes.moto)+(_placaRes.antes ? ' (antes '+_placaRes.antes+')' : ''),'success');
+        else if(_placaRes.porque==='otros') toast('La placa no se copió a la ficha de la moto '+motoNum(_placaRes.moto)+': esa moto también está en el crédito '+_placaRes.otros.map(function(x){ return x.id; }).join(', ')+'. Revísalo en «Reparar motos».','warn');
+      }catch(_e){ console.warn('placa a la moto (edit):', _e && _e.message); }
       syncEstadoClientePorCredito && syncEstadoClientePorCredito(_editId);
       // Si cambio la inicial del plan, el pago registrado se ofrece corregir aqui mismo
       _wzOfrecerCorregirInicial(_editId, _iniAntes, parseFloat(_upd.ini)||0);
@@ -3547,7 +3603,15 @@ function _wzGuardar(){
       // Solo se rellena si la moto no tiene uno de verdad (punto 29, 22-sep-2026).
       if(WZ.vin && (typeof _datoReal==='function' ? !_datoReal(S.motos[mi].vin) : !S.motos[mi].vin)) S.motos[mi].vin=WZ.vin;
       if(WZ.color) S.motos[mi].color=WZ.color;
-      if(WZ.placa) S.motos[mi].placa=WZ.placa;
+      if(placaClave(WZ.placa)){   // un «N/A» o un «—» escritos en la casilla no pisan la placa de la moto
+        // (30-nov-2026) si reemplaza una placa que la moto ya tenía, queda anotada la anterior
+        var _plAntesMoto = S.motos[mi].placa||'';
+        if(placaClave(_plAntesMoto) && placaClave(_plAntesMoto) !== placaClave(WZ.placa)){
+          Object.assign(S.motos[mi], placaRastro(_plAntesMoto, 'crédito '+newCred.id));
+          if(typeof logActividad==='function') logActividad('placa_corregida','motos',String(S.motos[mi].id),{antes:_plAntesMoto, ahora:WZ.placa, credito:newCred.id, desde:'solicitud nueva'});
+        }
+        S.motos[mi].placa=WZ.placa;
+      }
       if(WZ.marca) S.motos[mi].marca=WZ.marca;
       if(WZ.anio) S.motos[mi].anio=WZ.anio;
       if(WZ.serialMotor) S.motos[mi].serialMotor=WZ.serialMotor;
@@ -4375,9 +4439,17 @@ function editarCredSinFirma(credId){
   preload['wz_f4'] = c.f4||''; preload.f4 = preload['wz_f4'];
   preload['wz_f5'] = c.f5||''; preload.f5 = preload['wz_f5'];
 
+  // (30-nov-2026) La placa NO se rellena desde el borrador cuando la moto del crédito ya tiene una. Un crédito sin
+  // placa cuyo borrador viejo guardaba otra abría con la del borrador en la casilla y, al guardar sin tocar nada,
+  // esa placa vieja pasaba al crédito y —desde que la placa se copia a los dos sitios— también a la ficha de la
+  // moto, encima de la buena (segunda pasada de la revisión independiente). Con la casilla vacía entra la de la
+  // ficha de la moto, como siempre. Si la moto no tiene placa, la del borrador se sigue ofreciendo.
+  var _motoDelCred = (c.motoId != null && String(c.motoId) !== '') ? (S.motos||[]).find(function(m){ return m && !m.eliminado && String(m.id)===String(c.motoId); }) : null;
+  var _placaNoDelBorrador = !!(_motoDelCred && placaClave(_motoDelCred.placa));
   Object.keys(_draftPreload||{}).forEach(function(k){
     var v = _draftPreload[k];
     if(v===undefined || v===null || v==='') return;
+    if(_placaNoDelBorrador && (k==='placa' || k==='wz_placa')) return;
     if(preload[k]===undefined || preload[k]===null || preload[k]==='') preload[k] = v;
   });
   preload.step = 1;
