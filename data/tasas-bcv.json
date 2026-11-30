@@ -1,4 +1,1096 @@
 {
+ "2026-01-01": {
+  "usd": 301.3709,
+  "eur": 354.4935,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-01-02"
+ },
+ "2026-01-02": {
+  "usd": 301.3709,
+  "eur": 354.4935,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-05": {
+  "usd": 304.6796,
+  "eur": 357.8858,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-06": {
+  "usd": 308.1546,
+  "eur": 360.5039,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-07": {
+  "usd": 311.8814,
+  "eur": 364.8389,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-08": {
+  "usd": 321.0323,
+  "eur": 375.3092,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-09": {
+  "usd": 325.3894,
+  "eur": 379.6416,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-12": {
+  "usd": 330.3751,
+  "eur": 384.332,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-01-13"
+ },
+ "2026-01-13": {
+  "usd": 330.3751,
+  "eur": 384.332,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-14": {
+  "usd": 336.4596,
+  "eur": 391.8846,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-15": {
+  "usd": 339.1495,
+  "eur": 395.2686,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-16": {
+  "usd": 341.7425,
+  "eur": 396.4794,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-19": {
+  "usd": 344.5071,
+  "eur": 400.4929,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-01-20"
+ },
+ "2026-01-20": {
+  "usd": 344.5071,
+  "eur": 400.4929,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-21": {
+  "usd": 347.2631,
+  "eur": 407.1729,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-22": {
+  "usd": 349.9272,
+  "eur": 409.6493,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-23": {
+  "usd": 352.7063,
+  "eur": 413.3894,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-26": {
+  "usd": 355.5528,
+  "eur": 417.5861,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-27": {
+  "usd": 358.9247,
+  "eur": 426.1872,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-28": {
+  "usd": 361.4906,
+  "eur": 432.7151,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-29": {
+  "usd": 363.6623,
+  "eur": 434.4273,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-01-30": {
+  "usd": 367.3069,
+  "eur": 439.468,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-02": {
+  "usd": 370.2544,
+  "eur": 440.4768,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-03": {
+  "usd": 372.1057,
+  "eur": 439.6392,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-04": {
+  "usd": 375.0825,
+  "eur": 442.5898,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-05": {
+  "usd": 378.4582,
+  "eur": 447.2165,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-06": {
+  "usd": 381.1074,
+  "eur": 449.8592,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-09": {
+  "usd": 382.6318,
+  "eur": 451.8767,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-10": {
+  "usd": 385.272,
+  "eur": 458.8782,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-11": {
+  "usd": 388.7394,
+  "eur": 462.7826,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-12": {
+  "usd": 390.2944,
+  "eur": 463.0843,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-13": {
+  "usd": 393.2216,
+  "eur": 467.3321,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-16": {
+  "usd": 396.3674,
+  "eur": 470.282,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-02-18"
+ },
+ "2026-02-17": {
+  "usd": 396.3674,
+  "eur": 470.282,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-02-18"
+ },
+ "2026-02-18": {
+  "usd": 396.3674,
+  "eur": 470.282,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-19": {
+  "usd": 398.7456,
+  "eur": 471.417,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-20": {
+  "usd": 402.3343,
+  "eur": 472.8313,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-23": {
+  "usd": 405.3518,
+  "eur": 476.7059,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-24": {
+  "usd": 407.3786,
+  "eur": 480.8045,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-25": {
+  "usd": 411.0857,
+  "eur": 483.9178,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-26": {
+  "usd": 414.0455,
+  "eur": 488.6027,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-02-27": {
+  "usd": 417.3579,
+  "eur": 493.1125,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-02": {
+  "usd": 419.9873,
+  "eur": 495.606,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-03": {
+  "usd": 421.8772,
+  "eur": 493.5373,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-04": {
+  "usd": 425.6741,
+  "eur": 491.4918,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-05": {
+  "usd": 427.9302,
+  "eur": 497.4218,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-06": {
+  "usd": 431.0113,
+  "eur": 499.6154,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-09": {
+  "usd": 433.1664,
+  "eur": 501.728,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-10": {
+  "usd": 436.2419,
+  "eur": 505.4168,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-11": {
+  "usd": 438.205,
+  "eur": 510.2108,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-12": {
+  "usd": 440.9657,
+  "eur": 510.4884,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-13": {
+  "usd": 443.2587,
+  "eur": 510.3415,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-16": {
+  "usd": 446.8048,
+  "eur": 511.2206,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-17": {
+  "usd": 448.3686,
+  "eur": 514.9782,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-18": {
+  "usd": 451.5072,
+  "eur": 520.642,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-19": {
+  "usd": 455.2547,
+  "eur": 524.508,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-03-20"
+ },
+ "2026-03-20": {
+  "usd": 455.2547,
+  "eur": 524.508,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-23": {
+  "usd": 457.0757,
+  "eur": 527.7945,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-24": {
+  "usd": 459.4525,
+  "eur": 533.4565,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-25": {
+  "usd": 462.6687,
+  "eur": 536.0942,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-26": {
+  "usd": 466.6014,
+  "eur": 540.1704,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-27": {
+  "usd": 468.5145,
+  "eur": 541.1905,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-30": {
+  "usd": 471.7004,
+  "eur": 543.9413,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-03-31": {
+  "usd": 473.8702,
+  "eur": 542.6382,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-01": {
+  "usd": 473.9176,
+  "eur": 545.9483,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-02": {
+  "usd": 474.0598,
+  "eur": 550.8954,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-04-06"
+ },
+ "2026-04-03": {
+  "usd": 474.0598,
+  "eur": 550.8954,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-04-06"
+ },
+ "2026-04-06": {
+  "usd": 474.0598,
+  "eur": 550.8954,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-07": {
+  "usd": 474.5338,
+  "eur": 547.5598,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-08": {
+  "usd": 475.0083,
+  "eur": 549.6986,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-09": {
+  "usd": 475.9583,
+  "eur": 556.519,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-10": {
+  "usd": 476.4342,
+  "eur": 556.661,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-13": {
+  "usd": 477.1488,
+  "eur": 560.0486,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-14": {
+  "usd": 477.6259,
+  "eur": 559.2092,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-15": {
+  "usd": 478.5811,
+  "eur": 564.9793,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-16": {
+  "usd": 479.7775,
+  "eur": 565.9839,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-17": {
+  "usd": 480.2572,
+  "eur": 565.4116,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-20": {
+  "usd": 481.2177,
+  "eur": 568.5154,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-21": {
+  "usd": 481.6989,
+  "eur": 567.581,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-22": {
+  "usd": 482.7586,
+  "eur": 567.7096,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-23": {
+  "usd": 483.3379,
+  "eur": 567.0134,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-24": {
+  "usd": 483.8695,
+  "eur": 566.8434,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-27": {
+  "usd": 484.7404,
+  "eur": 567.4032,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-28": {
+  "usd": 485.2251,
+  "eur": 569.2952,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-29": {
+  "usd": 486.1955,
+  "eur": 569.4273,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-04-30": {
+  "usd": 487.1192,
+  "eur": 569.7638,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-01": {
+  "usd": 489.5547,
+  "eur": 574.1938,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-05-04"
+ },
+ "2026-05-04": {
+  "usd": 489.5547,
+  "eur": 574.1938,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-05": {
+  "usd": 490.0442,
+  "eur": 574.0378,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-06": {
+  "usd": 493.3765,
+  "eur": 578.3823,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-07": {
+  "usd": 496.8301,
+  "eur": 583.8698,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-08": {
+  "usd": 499.8608,
+  "eur": 588.0962,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-11": {
+  "usd": 500.4606,
+  "eur": 589.2723,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-12": {
+  "usd": 504.9146,
+  "eur": 595.052,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-13": {
+  "usd": 508.6004,
+  "eur": 596.6035,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-14": {
+  "usd": 510.7873,
+  "eur": 598.1217,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-15": {
+  "usd": 515.18,
+  "eur": 601.452,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-18": {
+  "usd": 517.9619,
+  "eur": 602.1877,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-05-19"
+ },
+ "2026-05-19": {
+  "usd": 517.9619,
+  "eur": 602.1877,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-20": {
+  "usd": 520.9142,
+  "eur": 604.1563,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-21": {
+  "usd": 523.675,
+  "eur": 609.343,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-22": {
+  "usd": 526.8694,
+  "eur": 610.3782,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-25": {
+  "usd": 530.5047,
+  "eur": 615.5022,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-26": {
+  "usd": 535.3853,
+  "eur": 623.499,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-27": {
+  "usd": 540.0431,
+  "eur": 627.7029,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-28": {
+  "usd": 544.5794,
+  "eur": 633.482,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-05-29": {
+  "usd": 549.3716,
+  "eur": 640.1443,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-01": {
+  "usd": 554.4258,
+  "eur": 645.6787,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-02": {
+  "usd": 557.9741,
+  "eur": 648.2431,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-03": {
+  "usd": 558.6436,
+  "eur": 650.5572,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-04": {
+  "usd": 560.3753,
+  "eur": 650.5061,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-05": {
+  "usd": 563.2892,
+  "eur": 654.8688,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-08": {
+  "usd": 567.6828,
+  "eur": 655.3841,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-06-09"
+ },
+ "2026-06-09": {
+  "usd": 567.6828,
+  "eur": 655.3841,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-10": {
+  "usd": 572.6784,
+  "eur": 662.2453,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-11": {
+  "usd": 577.5461,
+  "eur": 667.3718,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-12": {
+  "usd": 582.6862,
+  "eur": 671.4235,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-15": {
+  "usd": 587.4059,
+  "eur": 680.0809,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-16": {
+  "usd": 592.5163,
+  "eur": 687.6981,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-17": {
+  "usd": 596.7824,
+  "eur": 692.0527,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-18": {
+  "usd": 602.3324,
+  "eur": 698.2237,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-19": {
+  "usd": 607.3919,
+  "eur": 697.3649,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-22": {
+  "usd": 612.4332,
+  "eur": 702.4241,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-23": {
+  "usd": 617.6388,
+  "eur": 706.9185,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-24": {
+  "usd": 621.5299,
+  "eur": 707.4378,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-06-25"
+ },
+ "2026-06-25": {
+  "usd": 621.5299,
+  "eur": 707.4378,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-26": {
+  "usd": 622.2135,
+  "eur": 708.3901,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-06-29": {
+  "usd": 623.0223,
+  "eur": 710.1021,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-06-30"
+ },
+ "2026-06-30": {
+  "usd": 623.0223,
+  "eur": 710.1021,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-01": {
+  "usd": 633.3644,
+  "eur": 723.2705,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-02": {
+  "usd": 639.7029,
+  "eur": 728.4809,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-03": {
+  "usd": 652.9726,
+  "eur": 747.3271,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-06": {
+  "usd": 667.05,
+  "eur": 763.1919,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-07": {
+  "usd": 674.9305,
+  "eur": 770.6829,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-08": {
+  "usd": 685.9427,
+  "eur": 783.7787,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-09": {
+  "usd": 700.2249,
+  "eur": 798.2914,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-10": {
+  "usd": 709.6935,
+  "eur": 811.4494,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-13": {
+  "usd": 721.3456,
+  "eur": 823.9426,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-14": {
+  "usd": 723.999,
+  "eur": 825.4964,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-15": {
+  "usd": 725.747,
+  "eur": 830.632,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-16": {
+  "usd": 727.4512,
+  "eur": 832.2478,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-17": {
+  "usd": 732.4787,
+  "eur": 838.0655,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-20": {
+  "usd": 736.9339,
+  "eur": 843.1998,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-21": {
+  "usd": 737.2321,
+  "eur": 840.71,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-22": {
+  "usd": 737.2321,
+  "eur": 840.8574,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-23": {
+  "usd": 737.8816,
+  "eur": 841.8417,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-24": {
+  "usd": 742.2292,
+  "eur": 844.2189,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-07-27"
+ },
+ "2026-07-27": {
+  "usd": 742.2292,
+  "eur": 844.2189,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-28": {
+  "usd": 742.8105,
+  "eur": 844.7538,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-29": {
+  "usd": 744.2264,
+  "eur": 846.0738,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-30": {
+  "usd": 745.6371,
+  "eur": 848.8258,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-07-31": {
+  "usd": 746.6297,
+  "eur": 858.9825,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-03": {
+  "usd": 748.7864,
+  "eur": 861.1867,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-04": {
+  "usd": 752.0943,
+  "eur": 865.1792,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-05": {
+  "usd": 755.1552,
+  "eur": 870.0445,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-06": {
+  "usd": 755.9001,
+  "eur": 872.8378,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-07": {
+  "usd": 756.7083,
+  "eur": 871.8944,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-10": {
+  "usd": 757.5406,
+  "eur": 875.217,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-11": {
+  "usd": 761.2167,
+  "eur": 879.3499,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-12": {
+  "usd": 764.3486,
+  "eur": 882.2952,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-13": {
+  "usd": 766.8603,
+  "eur": 885.0795,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-14": {
+  "usd": 771.0714,
+  "eur": 889.454,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-17": {
+  "usd": 772.5441,
+  "eur": 894.4902,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-18": {
+  "usd": 773.3125,
+  "eur": 896.0295,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-19": {
+  "usd": 775.3356,
+  "eur": 897.8231,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-20": {
+  "usd": 777.4161,
+  "eur": 906.8326,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-21": {
+  "usd": 779.9522,
+  "eur": 911.2182,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-24": {
+  "usd": 784.6633,
+  "eur": 916.0081,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-25": {
+  "usd": 785.0693,
+  "eur": 916.0267,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-26": {
+  "usd": 787.5196,
+  "eur": 919.1535,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-27": {
+  "usd": 791.3248,
+  "eur": 921.8143,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-28": {
+  "usd": 791.6667,
+  "eur": 921.88,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-08-31": {
+  "usd": 794.9917,
+  "eur": 922.6912,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-01": {
+  "usd": 798.326,
+  "eur": 926.5531,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-02": {
+  "usd": 801.1752,
+  "eur": 929.0908,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-03": {
+  "usd": 804.8109,
+  "eur": 932.808,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-04": {
+  "usd": 807.3862,
+  "eur": 938.4492,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-07": {
+  "usd": 813.7361,
+  "eur": 945.6509,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-08": {
+  "usd": 814.6908,
+  "eur": 947.298,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-09": {
+  "usd": 820.1018,
+  "eur": 954.0244,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-10": {
+  "usd": 827.7371,
+  "eur": 963.2128,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-11": {
+  "usd": 832.4883,
+  "eur": 968.0673,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-14": {
+  "usd": 842.2067,
+  "eur": 977.8778,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-09-15"
+ },
+ "2026-09-15": {
+  "usd": 842.2067,
+  "eur": 977.8778,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-16": {
+  "usd": 846.5131,
+  "eur": 977.1809,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-17": {
+  "usd": 847.4442,
+  "eur": 977.6794,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-18": {
+  "usd": 848.5458,
+  "eur": 974.4191,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-21": {
+  "usd": 849.564,
+  "eur": 974.0931,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-22": {
+  "usd": 852.4168,
+  "eur": 978.1739,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-23": {
+  "usd": 853.4993,
+  "eur": 976.5483,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-24": {
+  "usd": 854.4637,
+  "eur": 974.063,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-25": {
+  "usd": 855.6625,
+  "eur": 972.6487,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-28": {
+  "usd": 857.0058,
+  "eur": 976.9009,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-29": {
+  "usd": 857.8876,
+  "eur": 974.7147,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-09-30": {
+  "usd": 859.0629,
+  "eur": 973.3097,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-01": {
+  "usd": 860.1753,
+  "eur": 976.8409,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-02": {
+  "usd": 866.5612,
+  "eur": 973.9281,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-05": {
+  "usd": 871.3689,
+  "eur": 981.1788,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-06": {
+  "usd": 872.3927,
+  "eur": 977.2194,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-07": {
+  "usd": 873.867,
+  "eur": 984.2626,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-08": {
+  "usd": 874.7321,
+  "eur": 979.0789,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-09": {
+  "usd": 875.6505,
+  "eur": 980.6147,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-12": {
+  "usd": 876.7976,
+  "eur": 982.0045,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-10-13"
+ },
+ "2026-10-13": {
+  "usd": 876.7976,
+  "eur": 982.0045,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-14": {
+  "usd": 877.9023,
+  "eur": 982.759,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-15": {
+  "usd": 879.1225,
+  "eur": 977.6809,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-16": {
+  "usd": 880.1159,
+  "eur": 985.7298,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-19": {
+  "usd": 881.0664,
+  "eur": 991.1645,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-20": {
+  "usd": 881.8769,
+  "eur": 988.972,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-21": {
+  "usd": 883.3963,
+  "eur": 993.176,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-22": {
+  "usd": 884.7496,
+  "eur": 993.2111,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
+ "2026-10-23": {
+  "usd": 886.2271,
+  "eur": 993.0884,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)"
+ },
  "2026-10-26": {
   "usd": 886.2271,
   "eur": 993.0884,
@@ -119,6 +1211,13 @@
   "eur": 1009.0717,
   "fuente": "bcv.org.ve",
   "publicado": "2026-11-19"
+ },
+ "2026-11-23": {
+  "usd": 919.8227,
+  "eur": 1011.1795,
+  "fuente": "bcv.org.ve (histórico, vía ve.dolarapi.com)",
+  "feriado": true,
+  "rigeLaDel": "2026-11-24"
  },
  "2026-11-24": {
   "usd": 919.8227,
