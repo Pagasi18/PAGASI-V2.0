@@ -359,6 +359,17 @@ const limpiar = () => { ventanas.length = 0; vm.runInContext('_lnLibres = {}; _l
   limpiar(); const antesF = B.lecturas;
   await ctx.lnAlEscribir('wz_fiador_nom', '0414-7000001'); await ctx.lnAlEscribir('wz_fiador_tel', '700'); await ctx.lnAlEscribir('wz_tel', '0414-7000001'); await vueltas();
   ok('...solo en su casilla de teléfono y con el número completo (el teléfono del cliente no se compara)', ventanas.length === 0 && B.lecturas === antesF);
+  B = baseFalsa({ listaNegraIndice: { 'M-T4147000001': { t: 'manual' } } }); ctx.db = B; limpiar();
+  els['wz_nom'] = Object.assign(elemento(), { value: '' }); els['wz_ci'] = Object.assign(elemento(), { value: '' });
+  vm.runInContext("WZ = { nom: 'CLIENTE DEL PASO UNO', ci: 'V-12345678', concesionarioId: 'CO-9' };", ctx);
+  await ctx.lnAlEscribir('wz_fiador_tel', '0414-7000001'); await vueltas();
+  const avP = Object.values(B.datos.listaNegraAvisos || {})[0];
+  ok('el aviso a Verificación dice a qué cliente estaban cargando aunque su nombre ya no esté en pantalla (paso 2)', !!avP && avP.nombre === 'CLIENTE DEL PASO UNO' && avP.cedula === 'V-12345678' && avP.concesionarioId === 'CO-9' && avP.origen === 'al escribir');
+  B = baseFalsa({ listaNegraIndice: { 'M-C55555555': {} } }); ctx.db = B; limpiar();
+  els['wz_nom'].value = 'NOMBRE EN PANTALLA'; els['wz_ci'].value = 'V-55555555';
+  await ctx.lnAlEscribir('wz_ci', 'V-55555555'); await vueltas();
+  ok('...y si la casilla está en pantalla (paso 1), manda lo que dice la casilla', Object.values(B.datos.listaNegraAvisos)[0].nombre === 'NOMBRE EN PANTALLA' && Object.values(B.datos.listaNegraAvisos)[0].cedula === 'V-55555555');
+  els['wz_nom'].value = ''; els['wz_ci'].value = '';
   // Los tres sitios que guardan pasan el teléfono del fiador a la puerta
   ok('Nuevo Cliente manda el teléfono del fiador (la ficha lo guarda aunque diga «Sin fiador»)', /fiador_tel:WZ\.fiador_tel, fiador_ci:WZ\.fiador_ci/.test(fCli) && /fiador_tel: WZ\.fiador_tel\|\|''/.test(cli));
   ok('Nueva Solicitud manda el del fiador que de verdad va al crédito', /fiador_ci:_wzFiadorDato\('fiador_ci'\), fiador_tel:_wzFiadorDato\('fiador_tel'\)/.test(fWz) && /fiador_tel: _wzFiadorDato\('fiador_tel'\)/.test(cre));

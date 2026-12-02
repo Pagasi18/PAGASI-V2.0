@@ -256,7 +256,11 @@ function lnAlEscribir(id, valor){
     var frenan = r.coincidencias.filter(function(c){ return !c.pase; });
     if(!r.error) _lnVistas[clave] = 1;
     if(!frenan.length) return null;
-    var datos = { origen: 'al escribir', nom: (document.getElementById('wz_nom') || {}).value || '', ci: (document.getElementById('wz_ci') || {}).value || '' };
+    // El fiador y las referencias se escriben en el paso 2, donde las casillas del nombre y la cédula del
+    // cliente (paso 1) ya no están en pantalla: se toman de lo que el asistente lleva anotado. Sin esto el
+    // aviso le llegaba a Verificación sin decir a quién estaban cargando (revisión del 2-dic-2026).
+    var wz = (typeof WZ !== 'undefined' && WZ) ? WZ : {};
+    var datos = { origen: 'al escribir', nom: (document.getElementById('wz_nom') || {}).value || wz.nom || '', ci: (document.getElementById('wz_ci') || {}).value || wz.ci || '', concesionarioId: wz.concesionarioId || '' };
     lnAvisoGuardar(frenan, datos);
     lnVentana(frenan, datos, null);
     return frenan;
