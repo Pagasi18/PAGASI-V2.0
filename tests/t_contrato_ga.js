@@ -181,15 +181,17 @@ ctx.setTimeout = tOrig;
 
 // ════════ 10. «USD Consolidado» (1-dic-2026): la hoja de dólares pasa a la 3.14 y la 3.15 ════════
 // El abogado mandó el contrato otra vez: el mismo, sin la hoja suelta «Pago exclusivo en dólares». Lo firman
-// los créditos desde el 1-dic; los del 24 al 30 de noviembre conservan la hoja que firmaron.
+// los créditos desde el 2-dic; los del 24-nov al 1-dic conservan la hoja que firmaron.
 en26();
 ctx.setTimeout = tOrig;
-ok('el consolidado rige desde el 1-dic-2026, por la fecha del crédito', ctx._CONTRATO_GA_CONSOLIDADO_DESDE === '2026-12-01'
-  && ctx._gaConsolidado({ fecha:'2026-12-01' }) === true && ctx._gaConsolidado({ fecha:'2027-02-10' }) === true
-  && ctx._gaConsolidado({ fecha:'2026-11-30' }) === false && ctx._gaConsolidado({ fecha:'2026-11-24' }) === false
-  && ctx._gaConsolidado({ fecha:'01/12/2026' }) === false && ctx._gaConsolidado({}) === false && ctx._gaConsolidado(null) === false);
-S.creds = [Object.assign(cred('M-20', 'K1'), { fecha:'2026-12-01', creado:'2026-12-01T14:30:00.000Z' }), Object.assign(cred('M-21', 'K2'), { fecha:'2026-12-01' }),
-  Object.assign(cred('M-22', 'K1'), { fecha:'2026-11-30' })];
+const CORTE = ctx._CONTRATO_GA_CONSOLIDADO_DESDE;
+const vispera = (() => { const d = new Date(CORTE + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
+ok('el consolidado rige desde el 2-dic-2026, por la fecha del crédito (los del día anterior ya firmaron la otra hoja)', CORTE === '2026-12-02' && vispera === '2026-12-01'
+  && ctx._gaConsolidado({ fecha:CORTE }) === true && ctx._gaConsolidado({ fecha:'2027-02-10' }) === true
+  && ctx._gaConsolidado({ fecha:vispera }) === false && ctx._gaConsolidado({ fecha:'2026-11-24' }) === false
+  && ctx._gaConsolidado({ fecha:'15/12/2026' }) === false && ctx._gaConsolidado({}) === false && ctx._gaConsolidado(null) === false);
+S.creds = [Object.assign(cred('M-20', 'K1'), { fecha:CORTE, creado:CORTE+'T14:30:00.000Z' }), Object.assign(cred('M-21', 'K2'), { fecha:CORTE }),
+  Object.assign(cred('M-22', 'K1'), { fecha:vispera })];
 ok('sigue siendo la misma versión del sistema: no hay opción nueva en el desplegable ni cambia a quién le toca', V(S.creds[0]) === 'ga' && V(S.creds[2]) === 'ga'
   && (ctx.PG.contratos().match(/<option value="ga"/g) || []).length === 1);
 const hc = ctx._htmlContratoGA('M-20'), tc = limpio(hc);
@@ -224,7 +226,7 @@ ok('ninguna casilla del abogado quedó sin llenar ni como texto de plantilla', !
 const tcf = limpio(ctx._htmlContratoGA('M-21'));
 ok('con fiador: mismo texto nuevo, con su cláusula 14 y sin la hoja de dólares', /3\.14 Moneda del Contrato y de Pago\./.test(tcf) && /14\. FIANZA/.test(tcf) && /FIADOR DE PRUEBA/.test(tcf) && !/3\.14 bis/.test(tcf));
 const tv = limpio(ctx._htmlContratoGA('M-22'));
-ok('un crédito del 30-nov conserva lo que firmó: la 3.14 y la 3.15 de antes y su hoja de dólares',
+ok('un crédito de la víspera conserva lo que firmó: la 3.14 y la 3.15 de antes y su hoja de dólares',
   /3\.14 Moneda del Contrato\. El Financiamiento se otorga en Dólares\./.test(tv) && /a través de los siguientes medios: \(i\) transferencia/.test(tv) && /3\.14 bis\. Moneda de pago y liberación de la deuda\./.test(tv)
   && /Los pagos en Bolívares se convertirán conforme a la tasa oficial aplicable\. No procederá/.test(tv) && !/Moneda del Contrato y de Pago/.test(tv));
 const banco = ctx._empresa.bancoUsd, cuenta = ctx._empresa.cuentaUsd, tel = ctx._empresa.tel;
@@ -235,9 +237,9 @@ ok('si a la ficha de la empresa le falta el banco, la cuenta o el teléfono, sal
 ctx._empresa.bancoUsd = 'BANCO <b>X</b>'; ctx._empresa.cuentaUsd = cuenta; ctx._empresa.tel = tel;
 ok('...y lo que venga de la ficha se imprime sin dejar pasar código', /cuenta custodia en <strong>BANCO &lt;b&gt;X&lt;\/b&gt;<\/strong>/.test(ctx._htmlContratoGA('M-20')));
 ctx._empresa.bancoUsd = banco;
-const loteC = ctx._htmlContratosDelDia('2026-12-01');
-ok('«Contratos del día» del 1-dic saca los dos con el texto nuevo y sin hoja de dólares', (loteC.match(/Moneda del Contrato y de Pago\./g) || []).length === 2 && !/3\.14 bis/.test(loteC) && !/PAGASI PROTECT/.test(loteC));
-ok('...y el del 30-nov, con su hoja de dólares', /3\.14 bis/.test(ctx._htmlContratosDelDia('2026-11-30')) && !/Moneda del Contrato y de Pago/.test(ctx._htmlContratosDelDia('2026-11-30')));
+const loteC = ctx._htmlContratosDelDia(CORTE);
+ok('«Contratos del día» del primer día saca los dos con el texto nuevo y sin hoja de dólares', (loteC.match(/Moneda del Contrato y de Pago\./g) || []).length === 2 && !/3\.14 bis/.test(loteC) && !/PAGASI PROTECT/.test(loteC));
+ok('...y el de la víspera, con su hoja de dólares', /3\.14 bis/.test(ctx._htmlContratosDelDia(vispera)) && !/Moneda del Contrato y de Pago/.test(ctx._htmlContratosDelDia(vispera)));
 en18();
 ok('PAGASI 18 sigue sin imprimir este contrato', V({ id:'CRED-950', fecha:'2026-12-01' }) === 'protect' && ctx._gaOpcionHtml({ id:'CRED-950', fecha:'2026-12-01' }) === '');
 en26();

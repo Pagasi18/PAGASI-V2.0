@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════
 // CONTRATO DE FINANCIAMIENTO CON GARANTÍAS Y GASTO ADMINISTRATIVO
 // (versión del abogado del 17-nov-2026, «Aceptación Anticipada», + anexo «USD únicamente» del 24-nov;
-//  desde el 1-dic-2026, «USD Consolidado»: el anexo de dólares pasa a la 3.14 y la 3.15, ver más abajo)
+//  desde el 2-dic-2026, «USD Consolidado»: el anexo de dólares pasa a la 3.14 y la 3.15, ver más abajo)
 // ══════════════════════════════════════════════════════════════════════════
 // Es el contrato v3 (contratos-protect.js) revisado por el abogado:
 //   · sale el Programa «Pagasi Protect» y todo lo del GPS (dispositivos, apagado remoto,
@@ -40,8 +40,11 @@ var _CONTRATO_GA_DESDE = '2026-11-24';
 //   · 3.20 (a): los pagos en bolívares «autorizados o exigidos por norma imperativa» y «la Sección 3.14».
 // Sigue siendo la versión 'ga' (misma opción del desplegable, mismas cuentas, mismos anexos A–D): lo
 // único que cambia es el texto, y va por la FECHA DEL CRÉDITO, igual que el resto. Un crédito del
-// 24-nov al día anterior al corte conserva la hoja que firmó, con su anexo de dólares.
-var _CONTRATO_GA_CONSOLIDADO_DESDE = '2026-12-01';
+// 24-nov al día anterior al corte conserva la hoja que firmó, con su anexo de dólares. El corte es el
+// día siguiente a la publicación (se publicó de noche): los créditos del 1-dic ya habían firmado.
+// Si a un crédito ya firmado le cambian la «Fecha de inicio» cruzando el corte, cambia de hoja: el
+// contenido es el mismo (lo que decía el anexo está ahora en la 3.14 y la 3.15).
+var _CONTRATO_GA_CONSOLIDADO_DESDE = '2026-12-02';
 function _gaConsolidado(c){
   var f = String((c && c.fecha) || '').slice(0,10);
   return /^\d{4}-\d{2}-\d{2}$/.test(f) && f >= _CONTRATO_GA_CONSOLIDADO_DESDE;
