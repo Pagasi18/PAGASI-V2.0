@@ -3,6 +3,7 @@
 // 24-nov-2026, Adam: «este va a ser el contrato nuevo... quiero que lo montes», con una hoja más del
 // abogado: el anexo «Pago exclusivo en dólares estadounidenses» (3.14 bis). Desde ese día lo imprimen
 // los créditos nuevos de PAGASI 26; los anteriores, y todos los de PAGASI 18, conservan su hoja.
+// 1-dic-2026: «USD Consolidado»: el abogado metió esa hoja dentro de la 3.14 y la 3.15 (sección 10 de estas pruebas).
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 let pass = 0, fail = 0;
@@ -177,6 +178,69 @@ ok('...así «Descargar PDF» saca después ese mismo crédito con su misma hoja
 ctx.descargarContratoPDFById('M-4');
 ok('un crédito archivado baja con SU contrato, no con el del primero de la lista', num(impresos[3]) === 'M-4' && /CLIENTE CON FIADOR/.test(impresos[3].html) && /3\.14 bis/.test(impresos[3].html) && els['sel-cred'].value === 'M-4' && els['sel-tipo-doc'].value === 'ga');
 ctx.setTimeout = tOrig;
+
+// ════════ 10. «USD Consolidado» (1-dic-2026): la hoja de dólares pasa a la 3.14 y la 3.15 ════════
+// El abogado mandó el contrato otra vez: el mismo, sin la hoja suelta «Pago exclusivo en dólares». Lo firman
+// los créditos desde el 1-dic; los del 24 al 30 de noviembre conservan la hoja que firmaron.
+en26();
+ctx.setTimeout = tOrig;
+ok('el consolidado rige desde el 1-dic-2026, por la fecha del crédito', ctx._CONTRATO_GA_CONSOLIDADO_DESDE === '2026-12-01'
+  && ctx._gaConsolidado({ fecha:'2026-12-01' }) === true && ctx._gaConsolidado({ fecha:'2027-02-10' }) === true
+  && ctx._gaConsolidado({ fecha:'2026-11-30' }) === false && ctx._gaConsolidado({ fecha:'2026-11-24' }) === false
+  && ctx._gaConsolidado({ fecha:'01/12/2026' }) === false && ctx._gaConsolidado({}) === false && ctx._gaConsolidado(null) === false);
+S.creds = [Object.assign(cred('M-20', 'K1'), { fecha:'2026-12-01', creado:'2026-12-01T14:30:00.000Z' }), Object.assign(cred('M-21', 'K2'), { fecha:'2026-12-01' }),
+  Object.assign(cred('M-22', 'K1'), { fecha:'2026-11-30' })];
+ok('sigue siendo la misma versión del sistema: no hay opción nueva en el desplegable ni cambia a quién le toca', V(S.creds[0]) === 'ga' && V(S.creds[2]) === 'ga'
+  && (ctx.PG.contratos().match(/<option value="ga"/g) || []).length === 1);
+const hc = ctx._htmlContratoGA('M-20'), tc = limpio(hc);
+ok('la 3.14 es «Moneda del Contrato y de Pago»: el dólar es moneda de cuenta y de pago',
+  /3\.14 Moneda del Contrato y de Pago\. El Financiamiento se otorga en Dólares\./.test(tc)
+  && /las Cuotas Quincenales se expresan en Dólares de los Estados Unidos de América \(USD\), moneda de cuenta y de pago\./.test(tc));
+ok('...la deuda se paga solo entregando dólares, salvo autorización previa y escrita para un pago específico',
+  /El Comprador deberá pagar y extinguir sus obligaciones exclusivamente mediante la entrega efectiva de USD a Pagasi, salvo autorización previa, expresa y escrita de Pagasi para un pago específico en Bolívares u otra moneda, activo o instrumento\./.test(tc)
+  && /La autorización indicará, cuando proceda, el medio, la tasa de conversión legalmente aplicable, la fecha de referencia y las condiciones de acreditación\./.test(tc)
+  && /La aceptación excepcional no constituirá renuncia ni autorización para pagos posteriores\./.test(tc)
+  && /Prevalecerán las normas imperativas venezolanas, incluidos los derechos irrenunciables del consumidor y cualquier facultad de pago en Bolívares que legalmente no pueda excluirse\./.test(tc));
+const c315 = tc.slice(tc.indexOf('3.15 Medios de Pago.'), tc.indexOf('3.16 Pago Anticipado.'));
+ok('la 3.15 trae un solo medio: la cuenta custodia en dólares, con el banco y el número de la ficha de la empresa',
+  /^3\.15 Medios de Pago\. Los pagos deberán realizarse exclusivamente a favor de PAGASI 26, C\.A\., RIF J-50856275-5, mediante transferencia o depósito en USD a su cuenta custodia en BANCO, N° 0000, u otros medios en USD autorizados por escrito por Pagasi\./.test(c315));
+ok('...bolívares, Pago Móvil y billetera quedan sujetos a la autorización de la 3.14, y ya no se imprimen sus números',
+  /Los depósitos o transferencias en Bolívares, Pago Móvil y pagos mediante billetera digital u otros activos requerirán la autorización específica prevista en la Sección 3\.14, salvo norma imperativa aplicable\./.test(c315)
+  && !/Binance|x@y|0001/.test(c315) && !/\(i\) transferencia/.test(c315));
+ok('...el comprobante va al WhatsApp de la empresa, y el cierre es el del abogado',
+  /El Comprador enviará el comprobante por WhatsApp al 0414-0000000\. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación conforme a la Cláusula 13 y con sujeción a la Sección 3\.14\./.test(c315)
+  && /No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios no autorizados, salvo disposición legal imperativa\. $/.test(c315));
+ok('la 3.20 (a) habla de los pagos en bolívares «autorizados o exigidos por norma imperativa» y remite a la 3.14',
+  /Los pagos en Bolívares autorizados o exigidos por norma imperativa se convertirán conforme a la tasa oficial aplicable y a la Sección 3\.14\. No procederá una doble indexación/.test(tc));
+ok('la hoja suelta de dólares ya no sale: ni «3.14 bis» ni «Anexo contractual»', !/3\.14 bis/.test(tc) && !/ANEXO CONTRACTUAL/.test(tc) && !/Prelación e interpretación/.test(tc));
+const jF = tc.indexOf('Las Partes firman el presente Contrato'), jA = tc.indexOf('ANEXO “A” — CRONOGRAMA DE PAGOS');
+ok('después de las firmas del contrato viene directo el Anexo A', jF > 0 && jA > jF && !/ANEXO/.test(tc.slice(jF, jA)) && /Por el Comprador/.test(tc.slice(jF, jA)) && /Por Pagasi/.test(tc.slice(jF, jA)));
+ok('los anexos A, B y C van enteros: ninguno se parte entre dos hojas (el cronograma no queda cortado)',
+  ['ANEXO “A” — CRONOGRAMA DE PAGOS', 'ANEXO “B” — DETALLE DEL GASTO ADMINISTRATIVO', 'ANEXO “C” — CONSTANCIA DE RECEPCIÓN DEL VEHÍCULO'].every(x => /break-inside:avoid;page-break-inside:avoid"><div[^>]*>$/.test(hc.slice(0, hc.indexOf(x)))));
+ok('lo demás no cambió: gasto administrativo, 12 % anual, mora 3 %, 3.20 completa, anexos B, C y D', /2\. GASTO ADMINISTRATIVO/.test(tc) && /US\$ 841\.78/.test(tc) && /doce por ciento \(12%\) anual/.test(tc)
+  && /tres por ciento \(3%\) anual/.test(tc) && /\(d\) Revisión extraordinaria\./.test(tc) && /ANEXO “B” — DETALLE DEL GASTO ADMINISTRATIVO/.test(tc) && /ANEXO “C” — CONSTANCIA/.test(tc) && /ANEXO “D” — RECAUDOS/.test(tc)
+  && !/Protect|GPS/.test(tc));
+ok('ninguna casilla del abogado quedó sin llenar ni como texto de plantilla', !/\[[A-ZÁÉÍÓÚÑ /]{3,}\]/.test(tc) && !/undefined|NaN|\[object/.test(tc));
+const tcf = limpio(ctx._htmlContratoGA('M-21'));
+ok('con fiador: mismo texto nuevo, con su cláusula 14 y sin la hoja de dólares', /3\.14 Moneda del Contrato y de Pago\./.test(tcf) && /14\. FIANZA/.test(tcf) && /FIADOR DE PRUEBA/.test(tcf) && !/3\.14 bis/.test(tcf));
+const tv = limpio(ctx._htmlContratoGA('M-22'));
+ok('un crédito del 30-nov conserva lo que firmó: la 3.14 y la 3.15 de antes y su hoja de dólares',
+  /3\.14 Moneda del Contrato\. El Financiamiento se otorga en Dólares\./.test(tv) && /a través de los siguientes medios: \(i\) transferencia/.test(tv) && /3\.14 bis\. Moneda de pago y liberación de la deuda\./.test(tv)
+  && /Los pagos en Bolívares se convertirán conforme a la tasa oficial aplicable\. No procederá/.test(tv) && !/Moneda del Contrato y de Pago/.test(tv));
+const banco = ctx._empresa.bancoUsd, cuenta = ctx._empresa.cuentaUsd, tel = ctx._empresa.tel;
+ctx._empresa.bancoUsd = ''; ctx._empresa.cuentaUsd = ''; ctx._empresa.tel = '';
+const sin = limpio(ctx._htmlContratoGA('M-20'));
+ok('si a la ficha de la empresa le falta el banco, la cuenta o el teléfono, sale N/A (nunca un hueco)',
+  /a su cuenta custodia en N\/A, N° N\/A, u otros medios en USD/.test(sin) && /por WhatsApp al N\/A\./.test(sin));
+ctx._empresa.bancoUsd = 'BANCO <b>X</b>'; ctx._empresa.cuentaUsd = cuenta; ctx._empresa.tel = tel;
+ok('...y lo que venga de la ficha se imprime sin dejar pasar código', /cuenta custodia en <strong>BANCO &lt;b&gt;X&lt;\/b&gt;<\/strong>/.test(ctx._htmlContratoGA('M-20')));
+ctx._empresa.bancoUsd = banco;
+const loteC = ctx._htmlContratosDelDia('2026-12-01');
+ok('«Contratos del día» del 1-dic saca los dos con el texto nuevo y sin hoja de dólares', (loteC.match(/Moneda del Contrato y de Pago\./g) || []).length === 2 && !/3\.14 bis/.test(loteC) && !/PAGASI PROTECT/.test(loteC));
+ok('...y el del 30-nov, con su hoja de dólares', /3\.14 bis/.test(ctx._htmlContratosDelDia('2026-11-30')) && !/Moneda del Contrato y de Pago/.test(ctx._htmlContratosDelDia('2026-11-30')));
+en18();
+ok('PAGASI 18 sigue sin imprimir este contrato', V({ id:'CRED-950', fecha:'2026-12-01' }) === 'protect' && ctx._gaOpcionHtml({ id:'CRED-950', fecha:'2026-12-01' }) === '');
+en26();
 
 console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
 process.exit(fail ? 1 : 0);
