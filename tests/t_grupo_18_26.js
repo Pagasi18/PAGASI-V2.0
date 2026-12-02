@@ -211,7 +211,8 @@ const unoP = (c, pagos) => grupoResumen([Object.assign({ id:'Z', estado:'activo'
 const venceAyer = dia(-1), fechaUna = dia(-16);   // la primera cuota vence a los 15 días: dia(-1)
 const pu = (lista) => lista.find(x => x.mes === venceAyer.slice(0, 7));
 ok('...pagada el día que vencía: a tiempo', pu(unoP({ fecha: fechaUna }, [pago('Q1', 'Z', 80, { fecha: venceAyer })])).aTiempo === 80);
-ok('...pagada después: tarde', (() => { const x = pu(unoP({ fecha: dia(-20) }, [pago('Q1', 'Z', 80, { fecha: dia(-2) })])); return x.tarde === 80 && x.aTiempo === 0; })());
+// (esta cuota venció hace 5 días: en los primeros días del mes cae en el mes ANTERIOR al de «venceAyer», y hay que buscarla ahí)
+ok('...pagada después: tarde', (() => { const x = unoP({ fecha: dia(-20) }, [pago('Q1', 'Z', 80, { fecha: dia(-2) })]).find(y => y.mes === dia(-5).slice(0, 7)); return x.tarde === 80 && x.aTiempo === 0; })());
 ok('...a medias y sin pagar el resto: lo que falta sale sin pagar', (() => { const x = pu(unoP({ fecha: fechaUna }, [pago('Q1', 'Z', 30, { fecha: dia(-3) })])); return x.aTiempo === 30 && x.sinPagar === 50 && x.cuotas === 1; })());
 ok('...la cuota que vence hoy todavía no cuenta', (() => { const l = unoP({ fecha: dia(-15) }, []); return l.every(x => x.cuotas === 0); })());
 ok('la mora según el mes de venta: cuántas de las vendidas cada mes están hoy en mora', R2.cosechas.length === 12 && R2.cosechas.reduce((a, x) => a + x.enMora, 0) === CREDS.filter(c => !c.eliminado && c.fecha && c.fecha >= mesMas(-11) + '-01').filter(c => { const e = estadoHoy(c, diaDe(HOY), 5); return (e.estado === 'activo' || e.estado === 'mora') && e.mora > 0; }).length && R2.cosechas.every(x => x.enMora <= x.vendidos && x.mas30 <= x.enMora));
