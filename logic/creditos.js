@@ -2980,7 +2980,7 @@ function _wzFaltaCuentaInicial(ini){
 function _wzGuardar(){
   _wzCollectVisibleValues();
   // Lista negra (26-nov-2026): lo PRIMERO, antes de guardar nada (ni la moto nueva del catálogo). Se
-  // revisan las cédulas del cliente, el fiador y las referencias, y el teléfono de las referencias. Una
+  // revisan las cédulas del cliente, el fiador y las referencias, y el teléfono del fiador y de las referencias. Una
   // solicitud NUEVA revisa todo, también a un cliente que ya existe: es justo el caso de quien quedó
   // debiendo y vuelve por otra moto. Al EDITAR un crédito solo cuenta lo que cambió en la ficha.
   if(typeof lnPuerta==='function'){
@@ -2992,7 +2992,7 @@ function _wzGuardar(){
     var _lnCliEd = !_lnCredEd ? null : ((S.clientes||[]).find(function(c){ return !c.eliminado && _lnCredEd.clienteId!=null && String(c.id)===String(_lnCredEd.clienteId); })
       || (S.clientes||[]).find(function(c){ return !c.eliminado && c.nombre && c.nombre===_lnCredEd.cli; }) || null);
     var _lnBtn = document.querySelector('#wz-overlay button[onclick="_wzGuardar()"]');
-    if(!lnPuerta({ origen:'solicitud', nom:WZ.nom, ci:WZ.ci, fiador_ci:_wzFiadorDato('fiador_ci'), r1ci:WZ.r1ci, r1t:WZ.r1t, r2ci:WZ.r2ci, r2t:WZ.r2t, concesionarioId:WZ.concesionarioId,
+    if(!lnPuerta({ origen:'solicitud', nom:WZ.nom, ci:WZ.ci, fiador_ci:_wzFiadorDato('fiador_ci'), fiador_tel:_wzFiadorDato('fiador_tel'), r1ci:WZ.r1ci, r1t:WZ.r1t, r2ci:WZ.r2ci, r2t:WZ.r2t, concesionarioId:WZ.concesionarioId,
                    yaGuardadas: _lnCredEd ? lnClavesDeCredito(_lnCredEd, _lnCliEd) : null,
                    // si cierran la ventana mientras se consulta, o ya es otro crédito, no se guarda nada
                    vigente: function(){ var o = document.getElementById('wz-overlay'); return !!(o && o.style.display !== 'none') && (window._wzEditando || null) === _lnEd; } },

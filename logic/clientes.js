@@ -1842,13 +1842,13 @@ function _cliGuardar(){
   var dup=(S.clientes||[]).find(function(x){ return !x.eliminado && x.cedula && x.cedula.replace(/\s/g,'').toLowerCase()===cedNorm && String(x.id)!==String(edId||''); });
   if(dup){ toast(' Ya existe un cliente con esa cédula: '+dup.nombre,'error'); return; }
   // Lista negra (26-nov-2026): antes de guardar se revisan las cédulas del cliente, el fiador y las
-  // referencias, y el teléfono de las referencias. Si alguna está en la lista, sale el aviso en clave y
+  // referencias, y el teléfono del fiador y de las referencias. Si alguna está en la lista, sale el aviso en clave y
   // no se guarda. Al EDITAR una ficha solo cuenta lo que cambió, no lo que ya tenía guardado.
   if(typeof lnPuerta==='function'){
     var _lnFicha = edId ? (S.clientes||[]).find(function(x){ return String(x.id)===String(edId); }) : null;
-    // La cédula del fiador se revisa aunque esté marcado «Sin fiador»: esta ficha la guarda igual, y si
-    // no, quedaba en la ficha sin revisar y después pasaba como dato «que ya tenía».
-    if(!lnPuerta({ origen:'cliente', nom:WZ.nom, ci:WZ.ci, fiador_ci:WZ.fiador_ci, r1ci:WZ.r1ci, r1t:WZ.r1t, r2ci:WZ.r2ci, r2t:WZ.r2t,
+    // La cédula y el teléfono del fiador se revisan aunque esté marcado «Sin fiador»: esta ficha los
+    // guarda igual, y si no, quedaban en la ficha sin revisar y después pasaban como dato «que ya tenía».
+    if(!lnPuerta({ origen:'cliente', nom:WZ.nom, ci:WZ.ci, fiador_tel:WZ.fiador_tel, fiador_ci:WZ.fiador_ci, r1ci:WZ.r1ci, r1t:WZ.r1t, r2ci:WZ.r2ci, r2t:WZ.r2t,
                    yaGuardadas: _lnFicha ? lnClavesDeFicha(_lnFicha) : null,
                    // si cancelan o cierran mientras se consulta, no se guarda
                    vigente: function(){ var o = document.getElementById('wz-overlay'); return !!(o && o.style.display !== 'none') && String(WZ.clienteEditId||'') === String(edId||''); } }, _cliGuardar)) return;

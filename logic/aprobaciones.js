@@ -161,7 +161,7 @@ function _aprAprobarConfirm(credId){
   if(typeof lnPuerta==='function'){
     var _lnCli = (S.clientes||[]).find(function(x){ return x && !x.eliminado && c.clienteId!=null && String(x.id)===String(c.clienteId); })
               || (S.clientes||[]).find(function(x){ return x && !x.eliminado && x.nombre && x.nombre===c.cli; }) || {};
-    if(!lnPuerta({ origen:'aprobación', nom:c.cli, ci:_lnCli.cedula, fiador_ci:c.fiador_ci, r1ci:c.r1ci, r1t:c.r1t, r2ci:c.r2ci, r2t:c.r2t, concesionarioId:c.concesionarioId,
+    if(!lnPuerta({ origen:'aprobación', nom:c.cli, ci:_lnCli.cedula, fiador_ci:c.fiador_ci, fiador_tel:c.fiador_tel, r1ci:c.r1ci, r1t:c.r1t, r2ci:c.r2ci, r2t:c.r2t, concesionarioId:c.concesionarioId,
                    vigente: function(){ var o = $('ov'); return !!(o && o.style.display !== 'none' && $('apr_ini_monto')) && c.estado === 'pendiente_revision'; } },
                  function(){ _aprAprobarConfirm(credId); })) return;
   }

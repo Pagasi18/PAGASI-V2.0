@@ -3,8 +3,8 @@
 // ══════════════════════════════════════════════════════════════════
 // La pidió el Sr. Luis Márquez (Verificación Documental) y Adam la aprobó: una lista de personas con
 // las que Pagasi no vuelve a hacer negocio sin que Verificación lo autorice. Al cargar un cliente o una
-// solicitud, si la cédula del cliente, del fiador o de una referencia (o el teléfono de una referencia)
-// está en la lista, el vendedor queda FRENADO con un aviso en clave —no sabe por qué— y Verificación
+// solicitud, si la cédula del cliente, del fiador o de una referencia (o el teléfono del fiador o de una
+// referencia) está en la lista, el vendedor queda FRENADO con un aviso en clave —no sabe por qué— y Verificación
 // decide. Decisiones de Adam: el módulo se llama «Lista negra»; cada persona lleva un motivo; «mala
 // paga» va de las dos formas (a mano, y sola: más de 30 días de atraso o moto recuperada, en la 18 o en
 // la 26); hay un buscador por cédula; la lista la ven solo Verificación y los administradores.
@@ -34,13 +34,16 @@ function lnCedKey(v){ var d = lnDigitos(v).replace(/^0+/, ''); return (d.length 
 // 0414-1234567, +58 414 1234567 y 4141234567 son el mismo teléfono: los últimos 10 números.
 function lnTelKey(v){ var d = lnDigitos(v); return d.length >= 10 ? 'T' + d.slice(-10) : ''; }
 // Las claves que se revisan de un formulario: cédulas del cliente, el fiador y las dos referencias, y el
-// teléfono de las referencias (Adam, 26-nov-2026: «por teléfono»). Cada clave una sola vez.
+// teléfono del fiador y de las referencias (Adam, 26-nov-2026: «por teléfono»). Cada clave una sola vez.
+// 2-dic-2026, Adam: «en las referencias personales y los fiadores no me está filtrando». Al fiador solo
+// se le miraba la cédula, que casi nunca se escribe (lo obligatorio es su nombre y su teléfono): cargado
+// con el teléfono de alguien de la lista, pasaba. Ahora su teléfono se revisa igual que el de una referencia.
 function lnClavesDe(d){
   d = d || {};
   var out = [], visto = {};
   var add = function(k, papel){ if(k && !visto[k]){ visto[k] = 1; out.push({ clave: k, papel: papel }); } };
   add(lnCedKey(d.ci), 'cliente');
-  add(lnCedKey(d.fiador_ci), 'fiador');
+  add(lnCedKey(d.fiador_ci), 'fiador'); add(lnTelKey(d.fiador_tel), 'fiador');
   add(lnCedKey(d.r1ci), 'referencia 1'); add(lnTelKey(d.r1t), 'referencia 1');
   add(lnCedKey(d.r2ci), 'referencia 2'); add(lnTelKey(d.r2t), 'referencia 2');
   return out;
@@ -50,7 +53,7 @@ function lnClavesDe(d){
 function lnClavesDeFicha(c){
   c = c || {};
   var r1 = c.ref1 || {}, r2 = c.ref2 || {}, m = {};
-  lnClavesDe({ ci: c.cedula || c.ci, fiador_ci: c.fiador_ci, r1ci: r1.ci, r1t: r1.tel, r2ci: r2.ci, r2t: r2.tel }).forEach(function(x){ m[x.clave] = 1; });
+  lnClavesDe({ ci: c.cedula || c.ci, fiador_ci: c.fiador_ci, fiador_tel: c.fiador_tel, r1ci: r1.ci, r1t: r1.tel, r2ci: r2.ci, r2t: r2.tel }).forEach(function(x){ m[x.clave] = 1; });
   return m;
 }
 // Y las de un CRÉDITO ya guardado: lo que ese crédito tenía (su cliente, su fiador y sus referencias),
@@ -60,7 +63,7 @@ function lnClavesDeFicha(c){
 function lnClavesDeCredito(cred, cliente){
   cred = cred || {}; cliente = cliente || {};
   var m = {};
-  lnClavesDe({ ci: cliente.cedula || cliente.ci, fiador_ci: cred.fiador_ci, r1ci: cred.r1ci, r1t: cred.r1t, r2ci: cred.r2ci, r2t: cred.r2t }).forEach(function(x){ m[x.clave] = 1; });
+  lnClavesDe({ ci: cliente.cedula || cliente.ci, fiador_ci: cred.fiador_ci, fiador_tel: cred.fiador_tel, r1ci: cred.r1ci, r1t: cred.r1t, r2ci: cred.r2ci, r2t: cred.r2t }).forEach(function(x){ m[x.clave] = 1; });
   return m;
 }
 function lnFirma(claves){ return (claves || []).map(function(x){ return x.clave; }).sort().join('|'); }
@@ -234,10 +237,10 @@ function lnPuerta(datos, continuar, alFrenar){
   return false;
 }
 
-// ── El aviso al ESCRIBIR la cédula (o el teléfono de una referencia) ─────────
+// ── El aviso al ESCRIBIR la cédula (o el teléfono del fiador o de una referencia) ──
 // Lo pidió Luis: «al ingresar la cédula». El formulario no se toca: se escucha cuando una de estas
 // casillas pierde el foco con un valor nuevo. El freno de verdad sigue siendo la puerta al guardar.
-var LN_CASILLAS = { wz_ci: ['C', 'cliente'], wz_fiador_ci: ['C', 'fiador'], wz_r1ci: ['C', 'referencia 1'], wz_r2ci: ['C', 'referencia 2'], wz_r1t: ['T', 'referencia 1'], wz_r2t: ['T', 'referencia 2'] };
+var LN_CASILLAS = { wz_ci: ['C', 'cliente'], wz_fiador_ci: ['C', 'fiador'], wz_fiador_tel: ['T', 'fiador'], wz_r1ci: ['C', 'referencia 1'], wz_r2ci: ['C', 'referencia 2'], wz_r1t: ['T', 'referencia 1'], wz_r2t: ['T', 'referencia 2'] };
 var _lnVistas = {};
 function lnAlEscribir(id, valor){
   var def = LN_CASILLAS[id];

@@ -316,6 +316,59 @@ const limpiar = () => { ventanas.length = 0; vm.runInContext('_lnLibres = {}; _l
   ok('Reglas: lo automático y malapagas no se escriben desde el navegador', /allow write: if false;/.test(bloque('listaNegraAuto')) && /allow list, write: if false;/.test(bloque('malapagas')));
   ok('Reglas: quien fue frenado anota su aviso con su propio uid y no lo puede leer', /request\.resource\.data\.uid == request\.auth\.uid/.test(bloque('listaNegraAvisos')) && /allow read: if veListaNegra\(\);/.test(bloque('listaNegraAvisos')));
 
+  // ════════ 5. El teléfono del FIADOR (2-dic-2026) ════════
+  // Adam: «en las referencias personales y los fiadores no me está filtrando». Reproducido en una copia de
+  // prueba: un fiador con el nombre y el teléfono de alguien de la lista, sin cédula (que no es obligatoria),
+  // se guardaba sin frenar. Al fiador solo se le miraba la cédula.
+  en26(); como('Vendedor', ['dash', 'clientes', 'creditos']);
+  ok('del fiador se revisan la cédula y el teléfono', JSON.stringify(LN.lnClavesDe({ ci: 'V-11111111', fiador_ci: 'V-22222222', fiador_tel: '0414-7000001' }).map(x => x.clave + ':' + x.papel)) === JSON.stringify(['C11111111:cliente', 'C22222222:fiador', 'T4147000001:fiador']));
+  ok('...y basta el teléfono: la cédula del fiador casi nunca se escribe', JSON.stringify(LN.lnClavesDe({ ci: 'V-11111111', fiador_ci: '', fiador_tel: '+58 414 7000001' }).map(x => x.clave + ':' + x.papel)) === JSON.stringify(['C11111111:cliente', 'T4147000001:fiador']));
+  ok('si el fiador y una referencia traen el mismo teléfono, se consulta una sola vez', LN.lnClavesDe({ ci: 'V-11111111', fiador_tel: '0414-7000001', r1t: '0414 7000001' }).length === 2);
+  ok('un teléfono incompleto del fiador no se consulta', LN.lnClavesDe({ ci: 'V-11111111', fiador_tel: '7000001' }).length === 1);
+  const SIN_CED = { origen: 'cliente', nom: 'CLIENTE NUEVO', ci: 'V-11111111', fiador_ci: '', fiador_tel: '0414-7000001', r1ci: '', r1t: '0414-3333333', r2ci: '', r2t: '' };
+  B = baseFalsa({ listaNegraIndice: { 'M-C70000001': { t: 'manual' }, 'M-T4147000001': { t: 'manual' } } }); ctx.db = B; limpiar(); siguio = 0; frenado = 0;
+  ctx.lnPuerta(SIN_CED, () => { siguio++; }, () => { frenado++; }); await vueltas();
+  const avF = Object.values(B.datos.listaNegraAvisos || {})[0];
+  ok('un fiador sin cédula cuyo TELÉFONO está en la lista: NO se guarda y sale la ventana', siguio === 0 && frenado === 1 && ventanas.length === 1 && /ERROR BL26/.test(ventanas[0].innerHTML) && !/7000001/.test(ventanas[0].innerHTML));
+  ok('...y queda anotado para Verificación que coincidió el fiador', !!avF && avF.coincidencias.length === 1 && avF.coincidencias[0].clave === 'T4147000001' && avF.coincidencias[0].papel === 'fiador');
+  B = baseFalsa({ listaNegraIndice: { 'A-T4147000001': { t: 'auto' } } }); ctx.db = B; limpiar(); siguio = 0;
+  ctx.lnPuerta(SIN_CED, () => { siguio++; }); await vueltas();
+  ok('...igual si ese teléfono es de alguien de la mala paga automática', siguio === 0 && ventanas.length === 1);
+  B = baseFalsa({ listaNegraIndice: { 'M-T4149999999': { t: 'manual' } } }); ctx.db = B; limpiar(); siguio = 0;
+  ctx.lnPuerta(SIN_CED, () => { siguio++; }); await vueltas();
+  ok('un fiador con un teléfono que no está en la lista pasa', siguio === 1 && ventanas.length === 0);
+  como('Empleado', ['dash', 'clientes', 'listanegra']);
+  B = baseFalsa({ listaNegraIndice: { 'M-T4147000001': { t: 'manual' } } }); ctx.db = B; limpiar();
+  ctx.lnPuerta(SIN_CED, () => {}); await vueltas();
+  ok('a Verificación la ventana le dice que fue el teléfono del fiador', /fiador — teléfono 4147000001 \(anotado a mano\)/.test(ventanas[0].innerHTML));
+  como('Vendedor', ['dash', 'clientes', 'creditos']);
+  // Al editar: lo que la ficha o el crédito ya traían no vuelve a frenar; lo que cambia, sí
+  const yaF = ctx.lnClavesDeFicha({ cedula: 'V-11111111', fiador_ci: '', fiador_tel: '0414-7000001', ref1: { tel: '0414-3333333' } });
+  ok('la ficha ya guardada cuenta el teléfono de su fiador', yaF.T4147000001 === 1 && yaF.C11111111 === 1 && yaF.T4143333333 === 1);
+  B = baseFalsa({ listaNegraIndice: { 'M-T4147000001': { t: 'manual' }, 'M-T4265550000': { t: 'manual' } } }); ctx.db = B; limpiar(); siguio = 0;
+  r = ctx.lnPuerta(Object.assign({}, SIN_CED, { yaGuardadas: yaF }), () => { siguio++; });
+  ok('al editar una ficha sin cambiarle el fiador, ni consulta', r === true && B.lecturas === 0);
+  ctx.lnPuerta(Object.assign({}, SIN_CED, { fiador_tel: '0426-5550000', yaGuardadas: yaF }), () => { siguio++; }); await vueltas();
+  ok('...pero si le cambian el teléfono del fiador por uno de la lista, frena', siguio === 0 && ventanas.length === 1);
+  const yaC = ctx.lnClavesDeCredito({ id: 'M-60', fiador_ci: '', fiador_tel: '0414-7000001', r1t: '' }, { cedula: 'V-11111111' });
+  ok('las claves de un crédito ya guardado incluyen el teléfono de su fiador', yaC.T4147000001 === 1 && Object.keys(yaC).length === 2);
+  // Al escribir
+  B = baseFalsa({ listaNegraIndice: { 'M-T4147000001': { t: 'manual' } } }); ctx.db = B; limpiar();
+  await ctx.lnAlEscribir('wz_fiador_tel', '0414-7000001'); await vueltas();
+  ok('al escribir el teléfono del fiador el aviso sale sin esperar a guardar', ventanas.length === 1 && /ERROR BL26/.test(ventanas[0].innerHTML) && Object.values(B.datos.listaNegraAvisos)[0].coincidencias[0].papel === 'fiador');
+  limpiar(); const antesF = B.lecturas;
+  await ctx.lnAlEscribir('wz_fiador_nom', '0414-7000001'); await ctx.lnAlEscribir('wz_fiador_tel', '700'); await ctx.lnAlEscribir('wz_tel', '0414-7000001'); await vueltas();
+  ok('...solo en su casilla de teléfono y con el número completo (el teléfono del cliente no se compara)', ventanas.length === 0 && B.lecturas === antesF);
+  // Los tres sitios que guardan pasan el teléfono del fiador a la puerta
+  ok('Nuevo Cliente manda el teléfono del fiador (la ficha lo guarda aunque diga «Sin fiador»)', /fiador_tel:WZ\.fiador_tel, fiador_ci:WZ\.fiador_ci/.test(fCli) && /fiador_tel: WZ\.fiador_tel\|\|''/.test(cli));
+  ok('Nueva Solicitud manda el del fiador que de verdad va al crédito', /fiador_ci:_wzFiadorDato\('fiador_ci'\), fiador_tel:_wzFiadorDato\('fiador_tel'\)/.test(fWz) && /fiador_tel: _wzFiadorDato\('fiador_tel'\)/.test(cre));
+  vm.runInContext("WZ = { fiador_tiene: 'no', fiador_tel: '0414-7000001', fiador_ci: 'V-70000001' };", ctx);
+  ok('...con «Sin fiador» la solicitud no guarda ni revisa nada del fiador', ctx._wzFiadorDato('fiador_tel') === '' && ctx._wzFiadorDato('fiador_ci') === '');
+  vm.runInContext("WZ.fiador_tiene = 'si';", ctx);
+  ok('...y con fiador, su teléfono va tal cual', ctx._wzFiadorDato('fiador_tel') === '0414-7000001');
+  ok('Aprobaciones también lo manda al volver a revisar', /fiador_ci:c\.fiador_ci, fiador_tel:c\.fiador_tel,/.test(fApr));
+  ok('sigue sin hacer falta cambiar las Reglas: las marcas de teléfono ya existen', /clave\.matches\('M-\[CT\]\[0-9\]\{6,10\}'\)/.test(bloque('listaNegraIndice')));
+
   console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('FALLA la prueba se cayó: ' + (e && e.stack || e)); process.exit(1); });
