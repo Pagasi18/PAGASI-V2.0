@@ -10,7 +10,8 @@
 //   · entra la 3.14 bis, en hoja firmada aparte: la deuda se paga solo en dólares;
 //   · lo demás es igual: 12 % anual sistema francés, mora 3 % desde el día 6, 5 días de gracia.
 // Las cláusulas que no cambiaron son copia literal de las del v3; las que cambiaron traen el texto
-// del abogado tal cual. tests/t_contrato_ga.js compara este cuerpo con el documento recibido.
+// del abogado tal cual. La comparación palabra por palabra con el documento recibido se hizo a mano al
+// montarlo; tests/t_contrato_ga.js guarda la huella del cuerpo para que ningún cambio pase sin verse.
 //
 // 24-nov-2026, Adam: «este va a ser el contrato nuevo... quiero que lo montes». El documento que mandó
 // ese día («USD únicamente») es el mismo del 17-nov, palabra por palabra, más UNA hoja: el anexo
@@ -74,11 +75,13 @@ function _gaDatos(credId){
   var D = _protectDatos(credId); if(!D) return null;
   D.gasto = D.protect;            // mismo número, otro nombre: US$ con dos decimales, en negrita
   D.consolidado = _gaConsolidado(D.c);
-  // Lo que la 3.15 consolidada necesita de Configuración → Empresa. Lo que falte sale «N/A», como en
-  // el resto del contrato, y la pantalla ya avisa al imprimir (_avisarEmpresaContrato).
+  // Lo que la 3.15 consolidada necesita de Configuración → Empresa. Lo que falte sale «N/A» y la
+  // pantalla avisa en Vista previa y Descargar PDF (_avisarEmpresaContrato; «Contratos del día» no avisa).
   var _e = _empCtr();
   var E = function(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
   D.empBancoUsd = D.V(E(_e.bancoUsd), 24); D.empCuentaUsd = D.V(E(_e.cuentaUsd), 24); D.empTel = D.V(E(_e.tel), 16);
+  // El nombre y el RIF también: en la única forma de pago no puede quedar «a favor de , RIF ,»
+  D.empNom = D.V(E(_e.nom), 20); D.empRif = D.V(E(_e.rif), 14);
   return D;
 }
 
@@ -140,7 +143,7 @@ var _GA_CUERPO = [
     ? '3.14\tMoneda del Contrato y de Pago. El Financiamiento se otorga en Dólares. El Precio del Vehículo, el Gasto Administrativo, la Inicial, el Monto Financiado, los Intereses Financieros, el Monto Total Adeudado y las Cuotas Quincenales se expresan en Dólares de los Estados Unidos de América (USD), moneda de cuenta y de pago. El Comprador deberá pagar y extinguir sus obligaciones exclusivamente mediante la entrega efectiva de USD a Pagasi, salvo autorización previa, expresa y escrita de Pagasi para un pago específico en Bolívares u otra moneda, activo o instrumento. La autorización indicará, cuando proceda, el medio, la tasa de conversión legalmente aplicable, la fecha de referencia y las condiciones de acreditación. La aceptación excepcional no constituirá renuncia ni autorización para pagos posteriores. Prevalecerán las normas imperativas venezolanas, incluidos los derechos irrenunciables del consumidor y cualquier facultad de pago en Bolívares que legalmente no pueda excluirse.'
     : '3.14\tMoneda del Contrato. El Financiamiento se otorga en Dólares. El Precio del Vehículo, el Gasto Administrativo, la Inicial, el Monto Financiado, los Intereses Financieros, el Monto Total Adeudado y las Cuotas Quincenales se encuentran expresados en Dólares, moneda que las Partes acuerdan como moneda de cuenta del presente Contrato.'; },
   function(D){ return D.consolidado
-    ? '3.15\tMedios de Pago. Los pagos deberán realizarse exclusivamente a favor de <strong>'+_empCtr().nom+'</strong>, RIF <strong>'+_empCtr().rif+'</strong>, mediante transferencia o depósito en USD a su cuenta custodia en '+D.empBancoUsd+', N° '+D.empCuentaUsd+', u otros medios en USD autorizados por escrito por Pagasi. Los depósitos o transferencias en Bolívares, Pago Móvil y pagos mediante billetera digital u otros activos requerirán la autorización específica prevista en la Sección 3.14, salvo norma imperativa aplicable. El Comprador enviará el comprobante por WhatsApp al '+D.empTel+'. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación conforme a la Cláusula 13 y con sujeción a la Sección 3.14. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios no autorizados, salvo disposición legal imperativa.'
+    ? '3.15\tMedios de Pago. Los pagos deberán realizarse exclusivamente a favor de '+D.empNom+', RIF '+D.empRif+', mediante transferencia o depósito en USD a su cuenta custodia en '+D.empBancoUsd+', N° '+D.empCuentaUsd+', u otros medios en USD autorizados por escrito por Pagasi. Los depósitos o transferencias en Bolívares, Pago Móvil y pagos mediante billetera digital u otros activos requerirán la autorización específica prevista en la Sección 3.14, salvo norma imperativa aplicable. El Comprador enviará el comprobante por WhatsApp al '+D.empTel+'. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación conforme a la Cláusula 13 y con sujeción a la Sección 3.14. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios no autorizados, salvo disposición legal imperativa.'
     : '3.15\tMedios de Pago. Los pagos deberán realizarse exclusivamente a favor de Pagasi, a través de los siguientes medios: '+D.medios+'. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación al Comprador conforme a la Cláusula 13. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios distintos de los aquí indicados o de los que Pagasi notifique por escrito.'; },
   function(D){ return '3.16\tPago Anticipado. El Comprador podrá, en cualquier momento y sin penalidad alguna, pagar anticipadamente la totalidad o parte del saldo de capital adeudado. En caso de pago anticipado total, el Comprador quedará liberado del pago de los Intereses Financieros no devengados a la fecha efectiva del pago. En caso de abono parcial a capital, las Partes acordarán por escrito si la reducción se aplicará al monto de las Cuotas Quincenales o al número de éstas, y Pagasi emitirá un cronograma de pagos ajustado. El Gasto Administrativo no será objeto de descuento por pago anticipado, en la medida en que corresponda a gastos efectivamente causados y legalmente exigibles.'; },
   function(D){ return '3.17\tRecibos y Estados de Cuenta. Pagasi emitirá al Comprador un comprobante o recibo por cada pago recibido, dentro de los cinco (5) días hábiles siguientes, y pondrá a su disposición, cuando éste lo solicite y en todo caso al menos una vez al mes, un estado de cuenta que refleje los pagos recibidos, su imputación y el saldo pendiente. El Comprador dispondrá de diez (10) días continuos para formular observaciones a cada estado de cuenta; transcurrido dicho lapso sin observaciones, el estado de cuenta se tendrá por conforme, sin perjuicio de la corrección de errores materiales.'; },
@@ -448,9 +451,13 @@ function _htmlContratoGA(credId){
   // Todo el cuerpo parrafo a parrafo, SIN los bloques anti-salto de
   // _draCuerpo: a dos columnas esos bloques dejan huecos al pie de cada
   // columna. El texto legal fluye entre columnas y hojas, que es lo normal.
-  var cuerpo = _GA_CUERPO.map(function(fn){
+  var parrafos = _GA_CUERPO.map(function(fn){
     var t = fn(D); return (t && String(t).trim()) ? _draParrafo(t, S_) : '';
-  }).join('');
+  }).filter(Boolean);
+  // La última cláusula (15.12) va en el mismo bloque que la frase de cierre y las firmas: así las
+  // firmas nunca abren una hoja sin texto del contrato encima (pasaba con fiador y direcciones largas).
+  var ultima = parrafos.pop() || '';
+  var cuerpo = parrafos.join('');
   var anexoEntero = function(html){ return '<div style="'+S_.anexo+';break-inside:avoid;page-break-inside:avoid">'+html+'</div>'; };
 
   return '<div class="cdoc" style="'+S_.doc+'">'
@@ -460,16 +467,17 @@ function _htmlContratoGA(credId){
     +     '<strong>N° de Contrato:</strong> '+c.id+'<br><strong>Fecha:</strong> <strong>'+fecha+'</strong></div></div>'
     + '<div style="'+S_.h1+'">CONTRATO DE FINANCIAMIENTO PARA LA ADQUISICIÓN DE VEHÍCULO AUTOMOTOR, CON GARANTÍAS'+(D.hayFiador?', FIANZA':'')+' Y GASTO ADMINISTRATIVO</div>'
     + '<div style="'+S_.cols+'">' + cuerpo + '</div>'
-    + '<div style="break-inside:avoid;margin-top:10px">'
-    +   _draParrafo(_GA_CIERRE, S_)
+    + '<div style="break-inside:avoid;page-break-inside:avoid">'
+    +   ultima
+    +   '<div style="margin-top:10px">' + _draParrafo(_GA_CIERRE, S_) + '</div>'
     +   _gaFirmas(D)
     + '</div>'
     // ── Anexo contractual «pago exclusivo en dólares»: entero en una hoja, nunca partido ──
     // (en el «USD Consolidado» esta hoja ya no existe: su contenido está en la 3.14 y la 3.15)
     + (D.consolidado ? '' : anexoEntero(_gaAnexoUSD(D, S_, fecha)))
     // ── Anexos: fluyen uno tras otro; cada uno evita partirse, pero no fuerza hoja nueva ──
-    // El Anexo A va entero: sin la hoja de dólares empieza justo debajo de las firmas del contrato y el
-    // cronograma quedaba partido entre dos hojas (dos filas de cuotas en una y tres en la otra).
+    // El Anexo A va entero: cuando empieza debajo de las firmas del contrato (siempre, ya sin la hoja de
+    // dólares; antes, solo con fiador y direcciones largas) el cronograma quedaba partido entre dos hojas.
     + anexoEntero('<div style="'+S_.h1+'">ANEXO “A” — CRONOGRAMA DE PAGOS</div>'
       + '<p style="'+S_.p+'">El presente Anexo forma parte integrante del Contrato y refleja el calendario de vencimiento de las Cuotas Quincenales a cargo del Comprador, con el desglose de capital, Intereses Financieros y saldo insoluto.</p>'
       + _gaCronograma(D, S_)

@@ -244,5 +244,59 @@ en18();
 ok('PAGASI 18 sigue sin imprimir este contrato', V({ id:'CRED-950', fecha:'2026-12-01' }) === 'protect' && ctx._gaOpcionHtml({ id:'CRED-950', fecha:'2026-12-01' }) === '');
 en26();
 
+// ── Las cláusulas que cambiaron, ENTERAS: una palabra de más o de menos tiene que notarse (revisión del 1-dic-2026) ──
+const parr = (txt, desde, hasta) => txt.slice(txt.indexOf(desde), txt.indexOf(hasta)).trim();
+const N314 = '3.14 Moneda del Contrato y de Pago. El Financiamiento se otorga en Dólares. El Precio del Vehículo, el Gasto Administrativo, la Inicial, el Monto Financiado, los Intereses Financieros, el Monto Total Adeudado y las Cuotas Quincenales se expresan en Dólares de los Estados Unidos de América (USD), moneda de cuenta y de pago. El Comprador deberá pagar y extinguir sus obligaciones exclusivamente mediante la entrega efectiva de USD a Pagasi, salvo autorización previa, expresa y escrita de Pagasi para un pago específico en Bolívares u otra moneda, activo o instrumento. La autorización indicará, cuando proceda, el medio, la tasa de conversión legalmente aplicable, la fecha de referencia y las condiciones de acreditación. La aceptación excepcional no constituirá renuncia ni autorización para pagos posteriores. Prevalecerán las normas imperativas venezolanas, incluidos los derechos irrenunciables del consumidor y cualquier facultad de pago en Bolívares que legalmente no pueda excluirse.';
+const N315 = '3.15 Medios de Pago. Los pagos deberán realizarse exclusivamente a favor de PAGASI 26, C.A., RIF J-50856275-5, mediante transferencia o depósito en USD a su cuenta custodia en BANCO, N° 0000, u otros medios en USD autorizados por escrito por Pagasi. Los depósitos o transferencias en Bolívares, Pago Móvil y pagos mediante billetera digital u otros activos requerirán la autorización específica prevista en la Sección 3.14, salvo norma imperativa aplicable. El Comprador enviará el comprobante por WhatsApp al 0414-0000000. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación conforme a la Cláusula 13 y con sujeción a la Sección 3.14. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios no autorizados, salvo disposición legal imperativa.';
+const N320a = '(a) Criterios objetivos. El ajuste deberá sustentarse en indicadores oficiales, públicos y verificables, o en disposiciones normativas aplicables, y ser proporcional al impacto efectivo acreditado. Para obligaciones en Dólares se tomará como referencia de inflación el índice oficial de precios al consumidor de los Estados Unidos (CPI-U). Los pagos en Bolívares autorizados o exigidos por norma imperativa se convertirán conforme a la tasa oficial aplicable y a la Sección 3.14. No procederá una doble indexación ni un traslado de costos o tributos ya incluidos en la Sección 3.18.';
+const tc2 = limpio(ctx._htmlContratoGA('M-20'));
+ok('la 3.14 nueva sale completa, tal cual la escribió el abogado', parr(tc2, '3.14 Moneda', '3.15 Medios de Pago.') === N314);
+ok('la 3.15 nueva sale completa, tal cual, con los datos de la empresa', parr(tc2, '3.15 Medios de Pago.', '3.16 Pago Anticipado.') === N315);
+ok('la letra (a) de la 3.20 nueva sale completa, tal cual', parr(tc2, '(a) Criterios objetivos.', '(b) Proporcionalidad del ajuste.') === N320a);
+const V314 = '3.14 Moneda del Contrato. El Financiamiento se otorga en Dólares. El Precio del Vehículo, el Gasto Administrativo, la Inicial, el Monto Financiado, los Intereses Financieros, el Monto Total Adeudado y las Cuotas Quincenales se encuentran expresados en Dólares, moneda que las Partes acuerdan como moneda de cuenta del presente Contrato.';
+const V315 = '3.15 Medios de Pago. Los pagos deberán realizarse exclusivamente a favor de Pagasi, a través de los siguientes medios: (i) transferencia o deposito en bolivares a la cuenta de PAGASI 26, C.A. en BANCO, N° 0001; (ii) transferencia o deposito en dolares a la cuenta custodia de PAGASI 26, C.A. en BANCO, N° 0000; (iii) Pago Movil al 0414, RIF J-50.856.275-5, BANCO; y (iv) la billetera digital de PAGASI 26, C.A. en Binance, usuario x@y. Todo pago se hara a nombre de PAGASI 26, C.A., RIF J-50.856.275-5, y el Comprador enviara el comprobante por WhatsApp al 0414-0000000. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación al Comprador conforme a la Cláusula 13. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios distintos de los aquí indicados o de los que Pagasi notifique por escrito.';
+const tv2 = limpio(ctx._htmlContratoGA('M-22'));
+ok('en los créditos anteriores la 3.14 y la 3.15 siguen completas como estaban', parr(tv2, '3.14 Moneda', '3.15 Medios de Pago.') === V314 && parr(tv2, '3.15 Medios de Pago.', '3.16 Pago Anticipado.') === V315);
+ok('...y la letra (a) de la 3.20 también', parr(tv2, '(a) Criterios objetivos.', '(b) Proporcionalidad del ajuste.') === N320a.replace('autorizados o exigidos por norma imperativa se convertirán conforme a la tasa oficial aplicable y a la Sección 3.14.', 'se convertirán conforme a la tasa oficial aplicable.'));
+ok('una fecha mal escrita no cae en el texto nuevo aunque «parezca» posterior', ctx._gaConsolidado({ fecha:'31/12/2026' }) === false && ctx._gaConsolidado({ fecha:'9999' }) === false && ctx._gaConsolidado({ fecha:20261215 }) === false);
+
+// ── Los datos de la empresa en la 3.15: nunca un hueco, nunca código ──
+const fichaOk = Object.assign({}, ctx._empresa);
+Object.assign(ctx._empresa, { nombre:'PAGASI <b>26</b>', rif:'J-1<2', bancoUsd:'BANCO & <i>CIA</i>', cuentaUsd:'01<02>', tel:'0414<script>' });
+const hx = ctx._htmlContratoGA('M-20'), x315 = hx.slice(hx.indexOf('Medios de Pago.'), hx.indexOf('Pago Anticipado.'));
+ok('nombre, RIF, banco, cuenta y teléfono de la ficha se imprimen sin dejar pasar código',
+  /a favor de <strong>PAGASI &lt;b&gt;26&lt;\/b&gt;<\/strong>, RIF <strong>J-1&lt;2<\/strong>/.test(x315) && /en <strong>BANCO &amp; &lt;i&gt;CIA&lt;\/i&gt;<\/strong>, N° <strong>01&lt;02&gt;<\/strong>/.test(x315)
+  && /WhatsApp al <strong>0414&lt;script&gt;<\/strong>/.test(x315) && !/<b>|<i>|<script>/.test(x315));
+Object.assign(ctx._empresa, fichaOk, { rif:'' });
+ok('con la ficha a medias (sin RIF) la 3.15 dice N/A, no «RIF ,»', /a favor de PAGASI 26, C\.A\., RIF N\/A, mediante transferencia/.test(limpio(ctx._htmlContratoGA('M-20'))));
+ctx._empresa = { nombre:'Pagasi', rif:'J-00000000-0', ciudad:'Caracas', tel:'', email:'', direccion:'' };
+const vacia = limpio(ctx._htmlContratoGA('M-20')), v315 = parr(vacia, '3.15 Medios de Pago.', '3.16 Pago Anticipado.');
+ok('con la ficha de fábrica (sin llenar) tampoco quedan huecos en la 3.15', /a favor de N\/A, RIF N\/A, mediante transferencia o depósito en USD a su cuenta custodia en N\/A, N° N\/A,/.test(v315) && /por WhatsApp al N\/A\./.test(v315) && !/ ,|undefined/.test(v315));
+ctx._empresa = fichaOk;
+
+// ── Las firmas nunca abren hoja sin texto del contrato: la última cláusula va en su mismo bloque ──
+const hb = ctx._htmlContratoGA('M-20'), iBloque = hb.lastIndexOf('<div style="break-inside:avoid;page-break-inside:avoid">', hb.indexOf('Las Partes firman el presente Contrato'));
+const bloqueF = hb.slice(iBloque, hb.indexOf('ANEXO “A”'));
+ok('la 15.12, la frase de cierre y las firmas van en un solo bloque que no se parte', iBloque > 0 && /^<div style="break-inside:avoid;page-break-inside:avoid"><p[^>]*><strong[^>]*>15\.12 Términos Definidos\.<\/strong>/.test(bloqueF) && /Las Partes firman el presente Contrato/.test(bloqueF) && /Por el Comprador/.test(bloqueF) && /Por Pagasi/.test(bloqueF)
+  && (hb.match(/15\.12 Términos Definidos\./g) || []).length === 1 && hb.indexOf('15.11') < iBloque);
+const ordenTxt = h2 => limpio(h2).replace(/\s+/g, ' ');
+ok('...sin cambiar el orden del texto: 15.11, 15.12, cierre, firmas, Anexo A', /15\.11 Ejemplares\..*15\.12 Términos Definidos\..*significa la República Bolivariana de Venezuela\. Las Partes firman el presente Contrato en señal de conformidad y aceptación, en la Fecha de Celebración\.- Por el Comprador/.test(ordenTxt(hb)));
+
+// ── La huella del cuerpo: el texto legal no cambia por accidente ──
+// Cada cláusula con «§» en el lugar de los datos. Si una de estas huellas cambia, alguien tocó el texto del
+// contrato: compáralo con el documento del abogado antes de aceptar la huella nueva.
+const crypto = require('crypto');
+const huella = (consolidado, hayFiador) => {
+  const fijos = { hayFiador, consolidado, b(){ return '§'; } };
+  const Dp = new Proxy(fijos, { get(o, k){ return (k in o) ? o[k] : '§'; } });
+  const txt = ctx._GA_CUERPO.map(fn => fn(Dp)).filter(x => x && String(x).trim()).concat([ctx._GA_CIERRE]).join('\n').replace(/<[^>]+>/g, '');
+  return crypto.createHash('sha256').update(txt).digest('hex').slice(0, 16);
+};
+const HUELLAS = { nuevo:'828131478941889e', nuevoFiador:'73143d2782a55eb8', anterior:'3e8dd21e19fc1504', anteriorFiador:'c5dbc14f521ce9dd' };
+const hoy4 = { nuevo:huella(true, false), nuevoFiador:huella(true, true), anterior:huella(false, false), anteriorFiador:huella(false, true) };
+ok('el cuerpo del contrato nuevo es el que se comparó con el documento del abogado (sin fiador y con fiador)', hoy4.nuevo === HUELLAS.nuevo && hoy4.nuevoFiador === HUELLAS.nuevoFiador);
+ok('...y el de los créditos anteriores sigue siendo el que firmaron', hoy4.anterior === HUELLAS.anterior && hoy4.anteriorFiador === HUELLAS.anteriorFiador);
+if (process.env.HUELLAS) console.log('HUELLAS ' + JSON.stringify(hoy4));
+
 console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
 process.exit(fail ? 1 : 0);
