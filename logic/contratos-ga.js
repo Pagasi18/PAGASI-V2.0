@@ -69,28 +69,31 @@ function _gaConsolidado(c){
 // PARA QUE NADA CAMBIE HACIA ATRÁS, tres candados:
 //   1. Cada variante vive entera en este archivo y la decide la fecha del crédito (_gaVarianteDe).
 //   2. EL SELLO: cada crédito nuevo nace con `contratoVersion` y `contratoTexto` grabados (_gaSelloNuevo,
-//      desde logic/creditos.js al crearlo y logic/aprobaciones.js al aprobarlo). El sello manda sobre la
-//      fecha: aunque después le cambien la «Fecha de inicio» o llegue otro contrato, ese crédito imprime
-//      siempre el suyo. Los créditos anteriores a este cambio no tienen sello y siguen yendo por su fecha.
+//      desde logic/creditos.js al crearlo; logic/aprobaciones.js se lo pone, con la fecha DEL CRÉDITO, a
+//      la solicitud que no lo traiga). El sello manda sobre la fecha, y la revisión fiscal solo la imprime
+//      quien lleva su sello: un crédito anterior no puede pasar a la cuenta nueva ni cambiándole la fecha.
 //   3. tests/t_contrato_ga.js guarda la huella del texto de cada variante (y del v3): si una letra de un
 //      contrato viejo cambia, la prueba falla.
 var _CONTRATO_GA_FISCAL_DESDE = '2026-12-03';
 var _GA_TEXTOS = ['anexo', 'consolidado', 'fiscal'];
 var _GA_IVA = 0.16;
 // Qué texto le toca a un crédito: 'anexo' (24-nov, con su hoja de dólares), 'consolidado' (2-dic) o 'fiscal'.
+// La revisión fiscal SOLO la lleva el crédito que nació con ella (su sello lo dice). Un crédito sin sello
+// —todos los anteriores a este cambio, y también uno creado desde una pestaña vieja sin recargar— NUNCA
+// pasa a la cuenta nueva, le pongan la fecha que le pongan: sigue por su fecha, hasta el consolidado.
 function _gaVarianteDe(c){
   var sello = String((c && c.contratoTexto) || '').trim();
   if(_GA_TEXTOS.indexOf(sello) > -1) return sello;
   var f = String((c && c.fecha) || '').slice(0,10);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(f)) return 'anexo';
-  return f >= _CONTRATO_GA_FISCAL_DESDE ? 'fiscal' : (f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo');
+  return f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo';
 }
-// Lo que se graba en un crédito que nace (o se aprueba) ese día. null = no se graba nada (PAGASI 18, o
-// una fecha que no se entiende): ese crédito sigue las reglas de siempre.
+// Lo que se graba en un crédito al nacer, según SU fecha. null = no se graba nada (PAGASI 18, una fecha
+// que no se entiende, o anterior al 24-nov): ese crédito sigue las reglas de siempre.
 function _gaSelloNuevo(fecha){
-  var c = { fecha: String(fecha || '').slice(0,10) };
-  if(!_contratoGaLeToca(c)) return null;
-  return { contratoVersion: 'ga', contratoTexto: _gaVarianteDe(c) };
+  var f = String(fecha || '').slice(0,10);
+  if(!_contratoGaLeToca({ fecha: f })) return null;
+  return { contratoVersion: 'ga', contratoTexto: f >= _CONTRATO_GA_FISCAL_DESDE ? 'fiscal' : (f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo') };
 }
 // La cuenta de la «Revisión fiscal». La cuota ya la fijó el sistema (c.cuotaQ) y no se toca: de cada cuota,
 // una parte fija amortiza el principal al 12 % anual (sistema francés) y el resto es el Gasto Administrativo
@@ -119,8 +122,11 @@ function _gaFiscalFinanzas(c){
   }
   var sg = tGasto;
   filas.forEach(function(f, j){ sg = (j === filas.length - 1) ? 0 : r2(sg - f.gasto); f.saldoGasto = sg; });
+  // Si la cuota no alcanza para el principal y su interés (o no hay cuota), las cifras no pueden cuadrar:
+  // el documento lo dice en rojo arriba, para que nadie lo firme así.
+  var descuadre = !(cuota > 0) || pago > cuota + 0.004 || Math.abs(tTotal - Math.round(cuota * n * 100) / 100) > 0.004;
   return { precio:precio, inicial:inicial, principal:principal, saldoPrecio:principal, pago:pago, cuota:cuota, n:n,
-           capital:tCap, intereses:tInt, gasto:tGasto, iva:tIva, MTA:tTotal, filas:filas, dias:n*15 };
+           capital:tCap, intereses:tInt, gasto:tGasto, iva:tIva, MTA:tTotal, filas:filas, dias:n*15, descuadre:descuadre };
 }
 // ¿Esta compañía firma el contrato nuevo? Todas menos PAGASI 18.
 function _contratoGaAqui(){
@@ -498,56 +504,6 @@ function _gaAnexoB(D, S_){
     + '</div>';
 }
 
-// ── Anexo A de la «Revisión fiscal»: una fila por cuota, con cada concepto aparte ──
-function _gaFiscalCronograma(D, S_){
-  var F = D.FF, num = D.num;
-  var M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
-  var th = 'background:'+S_.az+';color:#fff;font-size:7.9px;font-weight:800;padding:3.5px 6px;text-align:right;white-space:nowrap';
-  var td = 'padding:2.4px 6px;font-size:8.3px;text-align:right;border-bottom:1px solid #DBEAFE;white-space:nowrap;font-variant-numeric:tabular-nums';
-  var h = '<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:5px;padding:6px 10px;font-size:8.8px;line-height:1.55;margin:6px 0">'
-    + 'Precio del Vehículo: <strong>US$ '+num(F.precio)+'</strong> · Inicial: <strong>US$ '+num(F.inicial)+'</strong> · Principal: <strong>US$ '+num(F.principal)+'</strong> · '
-    + 'Intereses financieros (12% anual): <strong>US$ '+num(F.intereses)+'</strong> · Gasto Administrativo: <strong>US$ '+num(F.gasto)+'</strong> · '
-    + 'IVA aplicable: <strong>US$ '+num(F.iva)+'</strong> · Total: <strong>US$ '+num(F.MTA)+'</strong>. Mora: <strong>3% anual</strong> conforme a la Sección 3.12. '
-    + 'Número de cuotas: <strong>'+F.n+'</strong>.</div>'
-    + '<table style="width:100%;border-collapse:collapse;border:1px solid #BFDBFE">'
-    + '<tr><th style="'+th+';text-align:left">Cuota / fecha</th><th style="'+th+'">Principal</th><th style="'+th+'">Interés</th><th style="'+th+'">Gasto adm.</th>'
-    + '<th style="'+th+'">IVA</th><th style="'+th+'">Total</th><th style="'+th+'">Saldo principal</th><th style="'+th+'">Saldo gasto</th></tr>';
-  F.filas.forEach(function(r, j){
-    var fondo = j % 2 ? ';background:#F8FAFF' : '';
-    h += '<tr style="break-inside:avoid;page-break-inside:avoid">'
-       + '<td style="'+td+fondo+';text-align:left"><strong style="color:'+S_.azD+'">'+r.n+'</strong> · '+r.fecha.getDate()+' '+M[r.fecha.getMonth()]+' '+String(r.fecha.getFullYear()).slice(-2)+'</td>'
-       + '<td style="'+td+fondo+'">'+num(r.capital)+'</td><td style="'+td+fondo+'">'+num(r.interes)+'</td><td style="'+td+fondo+'">'+num(r.gasto)+'</td>'
-       + '<td style="'+td+fondo+'">'+num(r.iva)+'</td><td style="'+td+fondo+';font-weight:800;color:'+S_.azD+'">'+num(r.cuota)+'</td>'
-       + '<td style="'+td+fondo+'">'+num(r.saldo)+'</td><td style="'+td+fondo+'">'+num(r.saldoGasto)+'</td></tr>';
-  });
-  var tt = td + ';font-weight:800;background:#EFF6FF;border-bottom:none';
-  h += '<tr><td style="'+tt+';text-align:left">Totales</td><td style="'+tt+'">'+num(F.capital)+'</td><td style="'+tt+'">'+num(F.intereses)+'</td><td style="'+tt+'">'+num(F.gasto)+'</td>'
-     + '<td style="'+tt+'">'+num(F.iva)+'</td><td style="'+tt+';color:'+S_.azD+'">'+num(F.MTA)+'</td><td style="'+tt+'"></td><td style="'+tt+'"></td></tr></table>';
-  return h;
-}
-// ── Anexo B de la «Revisión fiscal»: precio alzado, con su IVA ──
-// El detalle de los servicios (B.2) lo define la empresa: sale de la ficha (`gastoAdmServicios`, un texto)
-// si está cargado; si no, quedan dos renglones para escribirlo.
-function _gaFiscalAnexoB(D, S_){
-  var sub = function(t){ return '<div style="font-weight:800;color:'+S_.azD+';font-size:9.4px;margin:6px 0 2px">'+t+'</div>'; };
-  var p = function(t){ return '<p style="'+S_.p+'">'+t+'</p>'; };
-  var E = function(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
-  var emp = (typeof _empresa==='object' && _empresa) ? _empresa : {};
-  var serv = String(emp.gastoAdmServicios == null ? '' : emp.gastoAdmServicios).trim();
-  var renglon = '<div style="border-bottom:1px solid #94a3b8;height:15px;margin:0 0 3px"></div>';
-  return '<div style="'+S_.h1+'">ANEXO “B” — DETALLE DEL GASTO ADMINISTRATIVO</div>'
-    + sub('B.1 Contraprestación a precio alzado')
-    + p(D.gasto+', independiente del principal, más IVA aplicable: '+D.iva+'.')
-    + sub('B.2 Servicios de estructuración y administración operativa del crédito')
-    + (serv ? p(E(serv)) : renglon + renglon)
-    + sub('B.3 Aceptación del Comprador')
-    + p('El Comprador acepta el monto y su pago fraccionado conforme al Anexo A y los ajustes de la Sección 3.20.')
-    + '<div style="display:flex;gap:24px;align-items:flex-start;margin-top:14px;page-break-inside:avoid">'
-    +   _draFirma('Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________'), 2)
-    +   _draFirma('Por Pagasi', '<strong>'+_empCtr().nom+'</strong>', 'RIF '+_empCtr().rif, 2)
-    + '</div>';
-}
-
 // ── Anexo C: constancia de recepcion ────────────────────────────────────
 function _gaAnexoC(D, S_){
   // Una moto nueva sale del concesionario siempre igual: 0 km, 10 litros y UNA llave
@@ -606,6 +562,8 @@ function _gaAnexoD(D, S_){
 // ── Ensamblado ──────────────────────────────────────────────────────────
 function _htmlContratoGA(credId){
   var D = _gaDatos(credId); if(!D) return null;
+  // La revisión fiscal tiene su propio documento (más abajo); de aquí para abajo es el de siempre, intacto.
+  if(D.fiscal) return _gaProDoc(D);
   var S_ = _gaEstilos(), c = D.c;
   var logo = _draLogo();
   var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';
@@ -644,22 +602,15 @@ function _htmlContratoGA(credId){
     // ── Anexos: fluyen uno tras otro; cada uno evita partirse, pero no fuerza hoja nueva ──
     // El Anexo A va entero: cuando empieza debajo de las firmas del contrato (siempre, ya sin la hoja de
     // dólares; antes, solo con fiador y direcciones largas) el cronograma quedaba partido entre dos hojas.
-    + (D.fiscal
-      ? anexoEntero('<div style="'+S_.h1+'">ANEXO “A” — CRONOGRAMA DE PAGOS</div>'
-        + _gaFiscalCronograma(D, S_)
-        + '<div style="break-inside:avoid;page-break-inside:avoid">'
-        +   '<p style="'+S_.p+';margin-top:6px">La amortización del principal (recuperación de capital, no sujeta a IVA como servicio de Pagasi), los intereses y el Gasto Administrativo se registran independientemente. El IVA del Gasto Administrativo se desglosa a la alícuota legal aplicable. Otros tributos, si proceden, se detallarán separadamente. El Comprador'+(D.hayFiador?' y el Fiador declaran':' declara')+' conocer y aceptar el cronograma.</p>'
-        +   _gaFirmas(D, false)
-        + '</div>')
-      : anexoEntero('<div style="'+S_.h1+'">ANEXO “A” — CRONOGRAMA DE PAGOS</div>'
+    + anexoEntero('<div style="'+S_.h1+'">ANEXO “A” — CRONOGRAMA DE PAGOS</div>'
       + '<p style="'+S_.p+'">El presente Anexo forma parte integrante del Contrato y refleja el calendario de vencimiento de las Cuotas Quincenales a cargo del Comprador, con el desglose de capital, Intereses Financieros y saldo insoluto.</p>'
       + _gaCronograma(D, S_)
       + '<div style="break-inside:avoid;page-break-inside:avoid">'
       +   '<p style="'+S_.p+';margin-top:6px">El Comprador'+(D.hayFiador?' y el Fiador declaran':' declara')+' conocer y aceptar el presente cronograma de pagos.</p>'
       +   _gaFirmas(D, false)
-      + '</div>'))
+      + '</div>')
     // El Anexo B es corto: va entero, para que «B.1 Monto» no quede al pie de una hoja y la cifra en la siguiente
-    + anexoEntero(D.fiscal ? _gaFiscalAnexoB(D, S_) : _gaAnexoB(D, S_))
+    + anexoEntero(_gaAnexoB(D, S_))
     // El Anexo C tampoco se parte: con fiador y direcciones largas la firma quedaba sola en una hoja (revisión del 24-nov-2026)
     + anexoEntero(_gaAnexoC(D, S_))
     // El Anexo D (recaudos y KYC) va entero en su propia hoja: es el que se
@@ -667,4 +618,239 @@ function _htmlContratoGA(credId){
     + '<div style="page-break-before:always;break-inside:avoid">' + _gaAnexoD(D, S_) + '</div>'
     + '</div>';
 }
+// ══════════════════════════════════════════════════════════════════════════
+// EL DOCUMENTO DE LA «REVISIÓN FISCAL»
+// ══════════════════════════════════════════════════════════════════════════
+// Adam, 2-dic-2026, al ver la muestra: «hazlo mejor visualmente... tiene que quedar súper profesional».
+// El TEXTO es el del abogado, sin una palabra de más ni de menos (lo vigila la huella de las pruebas);
+// lo que cambia es la presentación: encabezado, un cuadro con los datos de la operación (son las mismas
+// cifras del contrato), títulos y tablas sobrios, firmas limpias y, en cada hoja impresa, un pie con la
+// empresa, el número de contrato y «Página X de Y».
+// Solo lo usa la revisión fiscal: los contratos anteriores siguen saliendo con el documento de siempre.
+// Adam, al ver los dos primeros estilos: «me gustan pero es muy diferente al que teníamos... hazlo parecido pero
+// mejor». Por eso el tema que se usa es «marca»: la barra azul del título, los títulos azules de las cláusulas, las
+// barras de los anexos, las tablas y las firmas son los de siempre; lo nuevo es el cuadro de la operación, la tabla
+// del cronograma y el pie de página. Los otros dos temas quedan disponibles por si se quiere cambiar.
+var _GA_PRO_TEMA = 'marca';
+var _GA_PRO_TEMAS = {
+  marca:   { f:"'Nunito Sans','Segoe UI',Arial,sans-serif", ft:"'Nunito','Nunito Sans','Segoe UI',Arial,sans-serif", ink:'#222', str:'#111827', navy:'#1D4ED8', brand:'#2563EB', mut:'#64748B', line:'#BFDBFE', bg:'#EFF6FF', tam:'8.1px', alto:'1.38', barra:true },
+  moderno: { f:"'Nunito Sans','Segoe UI',Arial,sans-serif", ft:"'Nunito','Nunito Sans','Segoe UI',Arial,sans-serif", ink:'#1E293B', str:'#0F172A', navy:'#0B2559', brand:'#2563EB', mut:'#64748B', line:'#CBD5E1', bg:'#F4F7FC', tam:'8.1px', alto:'1.4' },
+  clasico: { f:"Georgia,'Times New Roman',serif", ft:"Georgia,'Times New Roman',serif", ink:'#1F2937', str:'#111827', navy:'#14213D', brand:'#9A7B4F', mut:'#6B7280', line:'#D4D4D8', bg:'#F7F6F3', tam:'7.9px', alto:'1.42' }
+};
+function _gaProEsc(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Un párrafo del cuerpo. Mismas reglas de siempre: título de cláusula, subcláusula con su titulillo, literal o párrafo.
+function _gaProParrafo(txt){
+  var m = /^(\d{1,2}\.)\s+([A-ZÁÉÍÓÚÑ].*)$/.exec(txt);
+  if(m) return '<div class="cp-cl"><i>'+m[1]+'</i> '+m[2]+'</div>';
+  if(/^\d{1,2}\.\d{1,2}\t?/.test(txt)) return '<p class="cp-sub">'+txt.replace(/^(\d{1,2}\.\d{1,2})\t?\s*([^.]{3,85}\.)/, '<b>$1 $2</b>')+'</p>';
+  if(/^\((?:[a-z]|ii|iii)\)/.test(txt)) return '<p class="cp-sub">'+txt.replace(/^(\((?:[a-z]|ii|iii)\))\t?\s*/, '<b>$1</b> ')+'</p>';
+  return '<p class="cp-p">'+txt.replace(/^CONSIDERANDO QUE/, '<b class="cp-con">CONSIDERANDO QUE</b>')+'</p>';
+}
+// Firmas: la raya, el rol en pequeño, el nombre y su identificación. `lista` = [[rol, nombre, identificación], ...]
+function _gaProFirmas(lista){
+  var T = _GA_PRO_TEMAS[_GA_PRO_TEMA] || _GA_PRO_TEMAS.marca;
+  if(T.barra){
+    // Las mismas firmas de los contratos anteriores (_draFirma); una sola va centrada, no de lado a lado
+    var n = Math.max(2, lista.length);
+    return '<div class="cp-firmas" style="gap:24px;margin-top:12px;align-items:flex-start'+(lista.length === 1 ? ';justify-content:center' : '')+'">'
+      + lista.map(function(x){ return _draFirma(x[0], x[1], x[2], n); }).join('') + '</div>';
+  }
+  return '<div class="cp-firmas'+(lista.length === 1 ? ' una' : '')+'">' + lista.map(function(x){
+    var rep = (x[0] === 'Por Pagasi' && typeof _firmaRepImg === 'function') ? _firmaRepImg('max-height:50px;max-width:88%;object-fit:contain;margin-bottom:-6px') : '';
+    return '<div class="cp-f"><div class="esp">'+rep+'</div><div class="raya"><div class="rol">'+x[0]+'</div><div class="nom">'+x[1]+'</div><div>'+x[2]+'</div><div>Fecha: __________</div></div></div>';
+  }).join('') + '</div>';
+}
+function _gaProQuienes(D, conPagasi, rolPagasi){
+  var f = [['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')]];
+  if(D.hayFiador) f.push(['Por el Fiador', D.fiaNom, 'C.I. '+(_draCedulaTxt(D.cli.fiador_ci) || 'V-________')]);
+  if(conPagasi !== false) f.push([rolPagasi || 'Por Pagasi', '<strong>'+_empCtr().nom+'</strong>', 'RIF '+_empCtr().rif]);
+  return f;
+}
+function _gaProTitulo(letra, titulo){
+  return '<div class="cp-anh"><span>ANEXO “'+letra+'”</span> <b class="g">—</b> <b>'+titulo+'</b></div>';
+}
+function _gaProCss(T, pagina, pieIzq, pieCentro){
+  var txt = function(x){ return String(x==null?'':x).replace(/[\\"\n\r<>]/g, ' '); };
+  var pie = 'font-family:Arial,Helvetica,sans-serif;font-size:6.6pt;color:#64748B';
+  return '<style data-ctr-pie="1">'
+    + '@page '+pagina+'{size:Letter;margin:12mm 14mm 16mm;'
+    +   '@bottom-left{content:"'+txt(pieIzq)+'";'+pie+'}'
+    +   '@bottom-center{content:"'+txt(pieCentro)+'";'+pie+'}'
+    +   '@bottom-right{content:"Página " counter(page) " de " counter(pages);'+pie+'}}'
+    + '.ctr-pro{page:'+pagina+';font-family:'+T.f+';color:'+T.ink+';font-size:'+T.tam+';line-height:'+T.alto+';max-width:820px;margin:0 auto;padding:18px 26px;background:#fff}'
+    // Al imprimir: sin márgenes propios (los pone la hoja). Y como cada contrato tiene su «hoja con nombre», el
+    // navegador ya salta de página al empezar y al terminar: los saltos y el renglón suelto que el sistema pone
+    // alrededor sobran, y dejarían una hoja en blanco.
+    + '@media print{.ctr-pro{padding:0;max-width:none}.ctr-pro~br{display:none}.ctr-pro+div[style*="break-before"]{display:none}div[style*="break-before"]:has(+.ctr-pro){display:none}}'
+    + '.ctr-pro strong{color:'+T.str+'}'
+    + '.ctr-pro .cp-aviso{border:1.5px solid #DC2626;background:#FEF2F2;color:#991B1B;font-weight:800;font-size:9.5px;border-radius:5px;padding:8px 12px;margin:0 0 10px;text-align:center}'
+    + '.ctr-pro .cp-top{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:9px;border-bottom:2px solid '+T.navy+'}'
+    + '.ctr-pro .cp-top img{height:34px;object-fit:contain}'
+    + '.ctr-pro .cp-ref{text-align:right;font-size:8.4px;color:'+T.mut+';line-height:1.5}'
+    + '.ctr-pro .cp-ref b{display:block;font-family:'+T.ft+';color:'+T.navy+';font-size:12.5px;font-weight:900;letter-spacing:.8px;line-height:1.25}'
+    + '.ctr-pro .cp-k{font-size:6.5px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:'+T.mut+'}'
+    + '.ctr-pro .cp-tit{text-align:center;margin:15px 0 0}'
+    + '.ctr-pro .cp-tit1{font-family:'+T.ft+';font-size:17px;font-weight:900;letter-spacing:2.4px;color:'+T.navy+';line-height:1.2}'
+    + '.ctr-pro .cp-tit2{font-size:8.2px;font-weight:700;letter-spacing:1.1px;color:'+T.mut+';margin-top:4px}'
+    + '.ctr-pro .cp-regla{height:2px;width:48px;background:'+T.brand+';margin:9px auto 12px}'
+    + '.ctr-pro .cp-res{display:grid;grid-template-columns:1.3fr 1.2fr 1.1fr .9fr;border:1px solid '+T.line+';border-radius:6px;overflow:hidden;margin:0 0 12px;break-inside:avoid}'
+    + '.ctr-pro .cp-res>div{padding:7px 10px 8px;border-right:1px solid '+T.line+';background:'+T.bg+'}'
+    + '.ctr-pro .cp-res>div:last-child{border-right:none;background:'+T.navy+'}'
+    + '.ctr-pro .cp-res>div:last-child .cp-k,.ctr-pro .cp-res>div:last-child .cp-s{color:rgba(255,255,255,.72)}'
+    + '.ctr-pro .cp-res>div:last-child .cp-v,.ctr-pro .cp-res>div:last-child .cp-v strong{color:#fff}'
+    + '.ctr-pro .cp-v{font-family:'+T.ft+';font-size:9.8px;font-weight:800;color:'+T.str+';margin-top:2px;line-height:1.25}'
+    + '.ctr-pro .cp-s{font-size:7.4px;color:'+T.mut+';margin-top:1px}'
+    + '.ctr-pro .cp-p{margin:0 0 3.2px;text-align:justify}'
+    + '.ctr-pro .cp-sub{margin:0 0 3.2px 9px;text-align:justify}'
+    + '.ctr-pro .cp-sub>b:first-child{color:'+T.navy+'}'
+    + '.ctr-pro .cp-con{color:'+T.navy+';letter-spacing:.3px}'
+    + '.ctr-pro .cp-cl{font-family:'+T.ft+';font-size:9.3px;font-weight:900;letter-spacing:.7px;color:'+T.navy+';margin:9px 0 4px;padding-bottom:2.5px;border-bottom:1px solid '+T.line+';break-after:avoid;page-break-after:avoid}'
+    + '.ctr-pro .cp-cl i{font-style:normal;color:'+T.brand+'}'
+    + '.ctr-pro .cp-an{margin-top:16px}'
+    + '.ctr-pro .cp-entero{break-inside:avoid;page-break-inside:avoid}'
+    + '.ctr-pro .cp-anh{border-top:2px solid '+T.navy+';border-bottom:1px solid '+T.line+';padding:7px 0 6px;margin:0 0 8px;break-after:avoid;page-break-after:avoid}'
+    + '.ctr-pro .cp-anh span{font-family:'+T.ft+';font-size:7.8px;font-weight:900;letter-spacing:1.5px;color:#fff;background:'+T.navy+';border-radius:3px;padding:2.5px 7px}'
+    + '.ctr-pro .cp-anh b{font-family:'+T.ft+';font-size:11px;font-weight:900;letter-spacing:.9px;color:'+T.navy+'}'
+    + '.ctr-pro .cp-anh b.g{color:'+T.line+';font-weight:400}'
+    + '.ctr-pro .cp-box{background:'+T.bg+';border:1px solid '+T.line+';border-left:3px solid '+T.brand+';border-radius:4px;padding:7px 11px;font-size:8.6px;line-height:1.6;margin:0 0 8px}'
+    + '.ctr-pro .cp-t{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:0 0 6px}'
+    + '.ctr-pro .cp-t thead{display:table-header-group}'
+    + '.ctr-pro .cp-t th{font-family:'+T.ft+';font-size:7px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:'+T.navy+';text-align:right;padding:4.5px 6px;border-top:1px solid '+T.line+';border-bottom:1.5px solid '+T.navy+';background:'+T.bg+';white-space:nowrap}'
+    + '.ctr-pro .cp-t td{font-size:8.3px;text-align:right;padding:2.5px 6px;border-bottom:1px solid #E5E9F0;white-space:nowrap}'
+    + '.ctr-pro .cp-t th:first-child,.ctr-pro .cp-t td:first-child{text-align:left}'
+    + '.ctr-pro .cp-t tr{break-inside:avoid;page-break-inside:avoid}'
+    + '.ctr-pro .cp-t tr.tot td{font-weight:800;color:'+T.str+';border-top:1.5px solid '+T.navy+';border-bottom:none;background:'+T.bg+'}'
+    + '.ctr-pro .cp-t td.fuerte{font-weight:800;color:'+T.navy+'}'
+    + '.ctr-pro .cp-kv td{text-align:left;white-space:normal;padding:3.2px 8px}'
+    + '.ctr-pro .cp-kv td:first-child{width:44%;font-weight:700;color:'+T.navy+';background:'+T.bg+'}'
+    + '.ctr-pro .cp-kv td.si{width:24%;white-space:nowrap}'
+    + '.ctr-pro .cp-h{font-family:'+T.ft+';font-weight:800;color:'+T.navy+';font-size:9.2px;margin:7px 0 2px}'
+    + '.ctr-pro .cp-raya{border-bottom:1px solid #94a3b8;height:15px;margin:0 0 3px}'
+    + '.ctr-pro .cp-firmas{display:flex;gap:28px;margin-top:8px;break-inside:avoid;page-break-inside:avoid;break-before:avoid;page-break-before:avoid}'
+    + '.ctr-pro .cp-f{flex:1;text-align:center;font-size:8.6px;line-height:1.5}'
+    + '.ctr-pro .cp-firmas.una{justify-content:center}.ctr-pro .cp-firmas.una .cp-f{flex:0 0 46%}'
+    + (T.barra ? ''
+      // «Parecido al de siempre»: barra azul para el título y los anexos, títulos de cláusula azules con su raya,
+      // tablas con encabezado azul y celdas celestes. Colores y medidas de los contratos anteriores.
+      + '.ctr-pro .cp-top{border-bottom:none;padding-bottom:0;align-items:center}.ctr-pro .cp-top img{height:40px}'
+      + '.ctr-pro .cp-ref{font-size:9.4px;color:#555;line-height:1.55}.ctr-pro .cp-ref b{color:#111827;font-size:12.5px}'
+      + '.ctr-pro .cp-bar{background:'+T.brand+';color:#fff;text-align:center;padding:9px 14px 8px;border-radius:5px;border-bottom:3px solid '+T.navy+';margin:12px 0 9px}'
+      + '.ctr-pro .cp-bar .t1{font-family:'+T.ft+';font-size:14px;font-weight:900;letter-spacing:1.4px;line-height:1.25}'
+      + '.ctr-pro .cp-bar .t2{font-size:8.2px;font-weight:700;letter-spacing:.7px;opacity:.93;margin-top:2px}'
+      + '.ctr-pro .cp-res{border-color:'+T.line+';border-radius:5px}.ctr-pro .cp-res>div{border-right-color:'+T.line+'}.ctr-pro .cp-res>div:last-child{background:'+T.brand+'}'
+      + '.ctr-pro .cp-cl{color:'+T.brand+';text-transform:uppercase;letter-spacing:.2px;font-size:9.2px;margin:7px 0 3px;padding-bottom:2px;border-bottom:1.5px solid '+T.brand+'}.ctr-pro .cp-cl i{color:'+T.brand+'}'
+      + '.ctr-pro .cp-anh{background:'+T.brand+';border:none;border-bottom:3px solid '+T.navy+';border-radius:5px;padding:8px 12px;text-align:center;color:#fff}'
+      + '.ctr-pro .cp-anh span,.ctr-pro .cp-anh b,.ctr-pro .cp-anh b.g{background:none;color:#fff;padding:0;font-family:'+T.ft+';font-size:12px;font-weight:900;letter-spacing:.3px}'
+      + '.ctr-pro .cp-box{border-left:1px solid '+T.line+';border-radius:5px}'
+      + '.ctr-pro .cp-t{border:1px solid '+T.line+'}'
+      + '.ctr-pro .cp-t th{background:'+T.brand+';color:#fff;border-top:none;border-bottom:none;text-transform:none;letter-spacing:.2px;font-size:7.9px;padding:4px 6px}'
+      + '.ctr-pro .cp-t td{border-bottom:1px solid #DBEAFE}'
+      + '.ctr-pro .cp-t tbody tr:nth-child(even) td{background:#F8FAFF}'
+      + '.ctr-pro .cp-t tr.tot td{border-top:none;background:'+T.bg+'}'
+      + '.ctr-pro .cp-t td.fuerte{color:'+T.navy+'}'
+      + '.ctr-pro .cp-kv tbody tr td{background:none}.ctr-pro .cp-kv td:first-child{background:'+T.bg+';color:'+T.navy+'}'
+      : '')
+    + '.ctr-pro .cp-f .esp{height:44px;display:flex;align-items:flex-end;justify-content:center}'
+    + '.ctr-pro .cp-f .raya{border-top:1px solid '+T.str+';margin:0 8px;padding-top:4px}'
+    + '.ctr-pro .cp-f .rol{font-size:6.6px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase;color:'+T.mut+'}'
+    + '.ctr-pro .cp-f .nom{font-family:'+T.ft+';font-weight:800;color:'+T.str+';font-size:9px}'
+    + '</style>';
+}
+function _gaProDoc(D){
+  var T = _GA_PRO_TEMAS[_GA_PRO_TEMA] || _GA_PRO_TEMAS.marca, c = D.c, F = D.FF, num = D.num, emp = _empCtr(), E = _gaProEsc;
+  var M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';
+  var logo = _draLogo();
+  var pagina = 'ctr' + (String(c.id == null ? '' : c.id).replace(/[^A-Za-z0-9]/g, '') || 'x');
+  var p = function(t){ return '<p class="cp-p">'+t+'</p>'; }, h = function(t){ return '<div class="cp-h">'+t+'</div>'; };
+  var anexo = function(letra, titulo, html, entero, hojaNueva){
+    return '<div class="cp-an'+(entero ? ' cp-entero' : '')+'"'+(hojaNueva ? ' style="page-break-before:always;break-before:page"' : '')+'>'+_gaProTitulo(letra, titulo)+html+'</div>';
+  };
+  // ── El cuerpo: el mismo de _GA_CUERPO; la última cláusula va con el cierre y las firmas ──
+  var parrafos = _GA_CUERPO.map(function(fn){ var t = fn(D); return (t && String(t).trim()) ? _gaProParrafo(String(t)) : ''; }).filter(Boolean);
+  var ultima = parrafos.pop() || '';
+  // ── Anexo A ──
+  var filasA = F.filas.map(function(r){
+    return '<tr><td><strong>'+r.n+'</strong> · '+r.fecha.getDate()+' '+M[r.fecha.getMonth()]+' '+String(r.fecha.getFullYear()).slice(-2)+'</td>'
+      + '<td>'+num(r.capital)+'</td><td>'+num(r.interes)+'</td><td>'+num(r.gasto)+'</td><td>'+num(r.iva)+'</td><td class="fuerte">'+num(r.cuota)+'</td><td>'+num(r.saldo)+'</td><td>'+num(r.saldoGasto)+'</td></tr>';
+  }).join('');
+  var anexoA = '<div class="cp-box">Precio del Vehículo: <strong>US$ '+num(F.precio)+'</strong> · Inicial: <strong>US$ '+num(F.inicial)+'</strong> · Principal: <strong>US$ '+num(F.principal)+'</strong> · '
+    + 'Intereses financieros (12% anual): <strong>US$ '+num(F.intereses)+'</strong> · Gasto Administrativo: <strong>US$ '+num(F.gasto)+'</strong> · IVA aplicable: <strong>US$ '+num(F.iva)+'</strong> · '
+    + 'Total: <strong>US$ '+num(F.MTA)+'</strong>. Mora: <strong>3% anual</strong> conforme a la Sección 3.12. Número de cuotas: <strong>'+F.n+'</strong>.</div>'
+    + '<table class="cp-t"><thead><tr><th>Cuota / fecha</th><th>Principal</th><th>Interés</th><th>Gasto adm.</th><th>IVA</th><th>Total</th><th>Saldo principal</th><th>Saldo gasto</th></tr></thead>'
+    + '<tbody>'+filasA+'<tr class="tot"><td>Totales</td><td>'+num(F.capital)+'</td><td>'+num(F.intereses)+'</td><td>'+num(F.gasto)+'</td><td>'+num(F.iva)+'</td><td>'+num(F.MTA)+'</td><td></td><td></td></tr></tbody></table>'
+    + '<div class="cp-entero">'
+    +   p('La amortización del principal (recuperación de capital, no sujeta a IVA como servicio de Pagasi), los intereses y el Gasto Administrativo se registran independientemente. El IVA del Gasto Administrativo se desglosa a la alícuota legal aplicable. Otros tributos, si proceden, se detallarán separadamente. El Comprador'+(D.hayFiador?' y el Fiador declaran':' declara')+' conocer y aceptar el cronograma.')
+    +   _gaProFirmas(_gaProQuienes(D, false))
+    + '</div>';
+  // ── Anexo B: tal cual lo numeró el abogado. El detalle de los servicios (B.2) sale de la ficha de la empresa
+  //    (`gastoAdmServicios`, un texto) si está cargado; si no, quedan dos renglones para escribirlo. ──
+  var ficha = (typeof _empresa==='object' && _empresa) ? _empresa : {};
+  var serv = String(ficha.gastoAdmServicios == null ? '' : ficha.gastoAdmServicios).trim();
+  var anexoB = p('<b>B.1</b> Contraprestación a precio alzado: '+D.gasto+', independiente del principal, más IVA aplicable: '+D.iva+'.')
+    + p('<b>B.2</b> Servicios de estructuración y administración operativa del crédito: '+(serv ? E(serv)+'.' : ''))
+    + (serv ? '' : '<div class="cp-raya"></div><div class="cp-raya"></div>')
+    + p('<b>B.3</b> El Comprador acepta el monto y su pago fraccionado conforme al Anexo A y los ajustes de la Sección 3.20.')
+    + _gaProFirmas([['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')], ['Por Pagasi', '<strong>'+emp.nom+'</strong>', 'RIF '+emp.rif]]);
+  // ── Anexo C: lo mismo que el de siempre (una moto nueva sale igual del concesionario) ──
+  var S = function(t){ return '<strong>'+t+'</strong>'; };
+  var filasC = [
+    ['Concesionario que entrega', D.concNom], ['Factura de la Compraventa N° / fecha', D.facturaNum+' / '+D.facturaFecha],
+    ['Kilometraje al momento de la recepción', S('0 km (vehículo nuevo)')], ['Estado de carrocería y pintura', S('Nuevo, sin detalles')],
+    ['Estado mecánico y de funcionamiento', S('Nuevo, en funcionamiento')], ['Estado eléctrico y de luces', S('Nuevo, operativo')],
+    ['Estado de neumáticos', S('Nuevos')], ['Nivel de combustible', S('10 litros')],
+    ['Llaves recibidas (cantidad)', S('1')],
+    ['Manuales y documentos recibidos', S('Manual del propietario y documentos del Vehículo')], ['Accesorios recibidos', S('Los de fábrica')],
+    ['Certificado de origen (N° / entregado a Pagasi en depósito)', D.certOrigenNum+' · '+S('original entregado a Pagasi en depósito')], ['Póliza de Seguro (compañía y N°)', D.poliza],
+    ['Observaciones', S('Sin observaciones')]
+  ];
+  var anexoC = p('En <strong>Caracas</strong>, a los '+D.diaNum+' días del mes de '+D.mesNom+' de '+D.anioNum+', siendo las '+D.hora+', el Comprador deja constancia de que ha recibido del Concesionario el Vehículo identificado en los Considerandos del Contrato, previa inspección directa y personal, a su entera y cabal satisfacción, en las condiciones que a continuación se detallan.')
+    + '<table class="cp-t cp-kv"><tbody>'+filasC.map(function(r){ return '<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>'; }).join('')+'</tbody></table>'
+    + p('El Comprador declara que Pagasi no es vendedora del Vehículo y que no asume responsabilidad alguna por su estado, entrega, documentación o garantía, conforme a la Sección 1.5 del Contrato.')
+    + _gaProFirmas([['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')], ['Recibido por Pagasi (a los solos efectos de constancia)', '<strong>'+emp.nom+'</strong>', 'RIF '+emp.rif]]);
+  // ── Anexo D ──
+  var recaudos = _docsRecaudosLista(D.hayFiador);
+  var quien = D.hayFiador ? 'El Comprador y el Fiador declaran' : 'El Comprador declara';
+  var anexoD = p('El presente Anexo forma parte integrante del Contrato y documenta los recaudos y la debida diligencia realizada respecto del Comprador'+(D.hayFiador?' y del Fiador':'')+', a los efectos de las declaraciones de la Cláusula 8 y de la normativa aplicable en materia de prevención de legitimación de capitales y financiamiento al terrorismo.')
+    + h('D.1 Recaudos Consignados')
+    + '<table class="cp-t cp-kv"><thead><tr><th>Recaudo</th><th style="text-align:left">Consignado</th></tr></thead><tbody>'
+    + recaudos.map(function(r){ return '<tr><td style="font-weight:400;background:none;width:auto;color:inherit">'+r[1]+'</td><td class="si">'+D.recaudo(r[0])+'</td></tr>'; }).join('')
+    + '<tr><td style="font-weight:400;background:none;width:auto;color:inherit">Otros: '+D.otrosTexto+'</td><td class="si">'+D.recaudo('otros')+'</td></tr></tbody></table>'
+    + h('D.2 Declaración sobre el Origen de los Fondos')
+    + p('El Comprador declara que la actividad económica de la cual provienen los fondos destinados al pago de la Inicial y de las Cuotas Quincenales es: '+D.actividad+', con un ingreso mensual aproximado de '+D.ingresoMensual+'. El Comprador declara que dichos fondos provienen de actividades lícitas y se obliga a suministrar a Pagasi, cuando ésta lo requiera razonablemente, los soportes que lo acrediten.')
+    + h('D.3 Declaración PEP')
+    + p(quien+' que: NO ostenta'+(D.hayFiador?'n':'')+' '+D.pepNo+' / SÍ ostenta'+(D.hayFiador?'n':'')+' '+D.pepSi+' la condición de Persona Expuesta Políticamente, ni son cónyuge, pariente dentro del segundo grado de afinidad o cuarto de consanguinidad, ni asociado cercano de una PEP. En caso afirmativo, especificar: '+D.pepDetalle+'.')
+    + h('D.4 Verificaciones Realizadas por Pagasi')
+    + p('Consulta en listas restrictivas: fecha '+D.verFecha+' · resultado '+D.verRes+'. Verificación de identidad: fecha '+D.verFecha+' · medio '+(D.docs.verificado?'<strong>cédula y RIF</strong>':'<strong>N/A</strong>')+'. Verificación de domicilio: fecha '+D.verFecha+' · medio '+(D.docs.verificado?'<strong>comprobante de domicilio</strong>':'<strong>N/A</strong>')+'. Verificación del Vehículo ante el INTT: fecha '+D.verFecha+' · resultado '+D.verRes+'. Analista responsable: '+D.analista+'. Aprobación del financiamiento: fecha '+D.fechaLarga+' · hora '+D.hora+' · aprobado por '+D.aprobadoPor+'.')
+    + _gaProFirmas(_gaProQuienes(D));
+  // ── El cuadro de la operación: las mismas cifras del contrato, a la vista ──
+  var moto = [D.marca, D.modelo].join(' ');
+  var cuadro = '<div class="cp-res">'
+    + '<div><div class="cp-k">Comprador</div><div class="cp-v">'+D.cliNom+'</div><div class="cp-s">C.I. '+D.cliCi+'</div></div>'
+    + '<div><div class="cp-k">Vehículo</div><div class="cp-v">'+moto+'</div><div class="cp-s">Año '+D.anio+' · Placa '+D.placa+'</div></div>'
+    + '<div><div class="cp-k">Cuotas quincenales</div><div class="cp-v">'+D.nCuotas+' de '+D.cuota+'</div><div class="cp-s">Precio '+D.precio+' · Inicial '+D.inicial+'</div></div>'
+    + '<div><div class="cp-k">Monto total adeudado</div><div class="cp-v">'+D.MTA+'</div><div class="cp-s">Principal US$ '+num(F.principal)+'</div></div>'
+    + '</div>';
+  var aviso = F.descuadre ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: la cuota de este crédito (US$ '+num(F.cuota)+') no alcanza para el principal y su interés al 12 % (US$ '+num(F.pago)+' por cuota). Corrige el precio, la inicial o la cuota del crédito.</div>' : '';
+  return '<div class="ctr-pro cdoc">'
+    + _gaProCss(T, pagina, emp.nom + ' · RIF ' + emp.rif, 'Contrato N° ' + c.id)
+    + aviso
+    + '<div class="cp-top">'+(logo ? '<img src="'+logo+'" alt="">' : '<div></div>')
+    +   '<div class="cp-ref"><div class="cp-k">N° de Contrato</div><b>'+E(c.id)+'</b><div>Fecha: '+fecha+'</div></div></div>'
+    + (T.barra
+      ? '<div class="cp-bar"><div class="t1">CONTRATO DE FINANCIAMIENTO</div><div class="t2">PARA LA ADQUISICIÓN DE VEHÍCULO AUTOMOTOR, CON GARANTÍAS'+(D.hayFiador?', FIANZA':'')+' Y GASTO ADMINISTRATIVO</div></div>'
+      : '<div class="cp-tit"><div class="cp-tit1">CONTRATO DE FINANCIAMIENTO</div><div class="cp-tit2">PARA LA ADQUISICIÓN DE VEHÍCULO AUTOMOTOR, CON GARANTÍAS'+(D.hayFiador?', FIANZA':'')+' Y GASTO ADMINISTRATIVO</div><div class="cp-regla"></div></div>')
+    + cuadro
+    + parrafos.join('')
+    + '<div class="cp-entero">' + ultima + '<div style="margin-top:10px">' + _gaProParrafo(_GA_CIERRE) + '</div>' + _gaProFirmas(_gaProQuienes(D)) + '</div>'
+    + anexo('A', 'CRONOGRAMA DE PAGOS', anexoA, F.n <= 30)
+    + anexo('B', 'DETALLE DEL GASTO ADMINISTRATIVO', anexoB, true)
+    + anexo('C', 'CONSTANCIA DE RECEPCIÓN DEL VEHÍCULO', anexoC, true)
+    + anexo('D', 'RECAUDOS Y DECLARACIÓN DE CONOCIMIENTO DEL CLIENTE', anexoD, true, true)
+    // Si se imprimen varios contratos juntos («Contratos del día») el total de páginas sería el de todos: ahí el pie
+    // se queda con la empresa y el número de contrato, sin «Página X de Y».
+    + '<script>(function(){try{if(document.querySelectorAll(".ctr-pro").length<2)return;var s=document.querySelectorAll("style[data-ctr-pie]");for(var i=0;i<s.length;i++)s[i].textContent=s[i].textContent.replace(/@bottom-right\\{[^}]*\\}/g,"");}catch(e){}})();<\/script>'
+    + '</div>';
+}
+
 function _renderContratoGA(){ _pintarDoc(_htmlContratoGA()); }
