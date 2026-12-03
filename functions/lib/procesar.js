@@ -208,11 +208,15 @@ async function procesarMensaje(deps, m) {
       await msgRef.set({ medio }, { merge: true });
       if (u.clienteId && deps.cerebro && deps.cerebro.leerComprobante) { try { leido = await deps.cerebro.leerComprobante({ bytes: b.bytes, mime: b.mime }); } catch (e) { deps.log('recibo-fallo', { error: String(e && e.message || e).slice(0, 120) }); } }
     } catch (e) { deps.log('medio-fallo', { error: String(e && e.message || e).slice(0, 120) }); }
-    if (u.clienteId && medio) {
+    // Solo entra a la lista de Cobranza lo que puede ser un pago (Adam, 3-dic-2026: la lista se llenó de cédulas y
+    // recaudos). Una foto que la lectura dice que NO es un comprobante se queda en el chat, donde el equipo ya la ve.
+    // Si la lectura falló (leido nulo) sí entra: mejor revisarla que perder un pago.
+    if (u.clienteId && medio && !(leido && !leido.esComprobante)) {
       // El mismo recibo mandado dos veces no debe registrarse dos veces: se marca para el equipo
       const refLeida = leido && leido.referencia;
       const repetido = !!refLeida && (await docs(db.collection('comprobantes').where('clienteId', '==', u.clienteId))).some(x => x.referencia === refLeida && x.estado !== 'rechazado');
-      await db.collection('comprobantes').add({ referenciaRepetida: repetido, clienteId: u.clienteId, clienteNombre: (ctx.cliente && ctx.cliente.nombre) || '', credId: ctx.credActivo ? ctx.credActivo.id : '', monto: leido && leido.esComprobante && leido.moneda !== 'BS' ? leido.monto : null, fecha: (leido && leido.fecha) || hoy, metodo: 'WhatsApp', referencia: (leido && leido.referencia) || '', leido: leido ? { esComprobante: leido.esComprobante, monto: leido.monto, moneda: leido.moneda, fecha: leido.fecha, referencia: leido.referencia, banco: leido.banco } : null, montoDicho: m.montoDicho || '', fotoUrl: medio.url, fotoPath: medio.path, estado: 'pendiente', origen: 'whatsapp', creadoEn: ahora, telE164: tel });
+      // El id sale del mensaje de WhatsApp: si Meta entrega el mismo mensaje dos veces, no se crea dos veces
+      await db.collection('comprobantes').doc('wa-' + String(m.metaId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(-90)).set({ referenciaRepetida: repetido, clienteId: u.clienteId, clienteNombre: (ctx.cliente && ctx.cliente.nombre) || '', credId: ctx.credActivo ? ctx.credActivo.id : '', monto: leido && leido.esComprobante && leido.moneda !== 'BS' ? leido.monto : null, fecha: (leido && leido.fecha) || hoy, metodo: 'WhatsApp', referencia: (leido && leido.referencia) || '', leido: leido ? { esComprobante: leido.esComprobante, monto: leido.monto, moneda: leido.moneda, fecha: leido.fecha, referencia: leido.referencia, banco: leido.banco } : null, montoDicho: m.montoDicho || '', fotoUrl: medio.url, fotoPath: medio.path, estado: 'pendiente', origen: 'whatsapp', creadoEn: ahora, telE164: tel });
     }
     await convRef.set({ atencion: 'comprobante', actualizado: ahora }, { merge: true });
     if (base.modo === 'bot' && responde(deps, 'whatsappCobranza')) await responder(deps, convRef, base, u.clienteId ? ackRecibo(leido) : 'Recibí tu imagen. ¿Me dices tu nombre y si tienes un crédito con Pagasi? Un asesor te atiende en breve.', ahora, { resumen: 'Mandó una imagen (posible comprobante).' });

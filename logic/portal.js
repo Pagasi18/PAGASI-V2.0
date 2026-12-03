@@ -193,11 +193,21 @@ function portalComprobantesCard(){
     });
     return '';
   }
-  var pend = portalPendientes();
-  if(!pend.length) return '';
-  pend.sort(function(a,b){ return String(a.creadoEn||'').localeCompare(String(b.creadoEn||'')); });
+  // Las fotos de WhatsApp que la lectura dice que NO son un comprobante (cédulas, recaudos) no van en la lista:
+  // quedan en un renglón aparte, con un botón para quitarlas todas (Adam, 3-dic-2026)
+  var todos = portalPendientes();
+  if(!todos.length) return '';
+  var docsWa = todos.filter(_portalNoEsRecibo), pend = todos.filter(function(c){ return !_portalNoEsRecibo(c); });
+  var verDocs = !!S.portalVerDocs && docsWa.length;
+  var lista = verDocs ? pend.concat(docsWa) : pend;
+  lista.sort(function(a,b){ return String(a.creadoEn||'').localeCompare(String(b.creadoEn||'')); });
+  var gente = {}; docsWa.forEach(function(c){ gente[c.clienteNombre || c.clienteId || '?'] = 1; });
+  var aparte = !docsWa.length ? '' : '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding:9px 12px;background:var(--gs);border-radius:9px;font-size:12px;color:var(--ink2)">'
+    + '<span style="flex:1;min-width:220px"><strong>' + docsWa.length + '</strong> foto' + (docsWa.length === 1 ? '' : 's') + ' por WhatsApp de ' + Object.keys(gente).length + ' cliente' + (Object.keys(gente).length === 1 ? '' : 's') + ' que no ' + (docsWa.length === 1 ? 'es un comprobante' : 'son comprobantes') + ' de pago (cédulas, documentos). Siguen en el chat de cada cliente.</span>'
+    + '<button class="btn btn-g btn-xs" onclick="S.portalVerDocs=!S.portalVerDocs;nav(\'pagos\')">' + (verDocs ? 'Ocultar' : 'Ver') + '</button>'
+    + '<button class="btn btn-d btn-xs" onclick="portalDescartarDocs()">Quitar todas de la lista</button></div>';
 
-  var rows = pend.map(function(c){
+  var rows = lista.map(function(c){
     var cred = (S.creds||[]).find(function(x){ return String(x.id)===String(c.credId); });
     var quien = c.clienteNombre || (cred && cred.cli) || '—';
     return '<tr>'
@@ -218,8 +228,27 @@ function portalComprobantesCard(){
     + '<div class="ct">Comprobantes enviados por clientes</div>'
     + '<div class="cs">Los subieron desde Mi Cuenta · revisa la foto y registra el pago</div>'
     + '</div><span class="bdg b-a">' + pend.length + '</span></div>'
-    + '<div class="tw"><table><thead><tr><th>Cliente</th><th>Crédito</th><th>Fecha</th><th>Monto</th><th>Método</th><th></th></tr></thead>'
-    + '<tbody>' + rows + '</tbody></table></div></div>';
+    + (lista.length ? '<div class="tw"><table><thead><tr><th>Cliente</th><th>Crédito</th><th>Fecha</th><th>Monto</th><th>Método</th><th></th></tr></thead>'
+    + '<tbody>' + rows + '</tbody></table></div>' : '<div style="font-size:12px;color:var(--ink3)">No hay comprobantes de pago por revisar.</div>')
+    + aparte + '</div>';
+}
+function _portalNoEsRecibo(c){ return !!c && c.origen === 'whatsapp' && !!c.leido && !c.leido.esComprobante; }
+// Quita de la lista, de una vez, las fotos de WhatsApp que no son comprobantes. Quedan como 'descartado' (no como
+// rechazado: el cliente no las ve en Mi cuenta como un pago rechazado) y la foto sigue en su chat.
+function portalDescartarDocs(){
+  var docs = portalPendientes().filter(_portalNoEsRecibo);
+  if(!docs.length) return;
+  if(!confirm('Se quitan de la lista ' + docs.length + ' foto(s) de WhatsApp que no son comprobantes de pago. Las fotos siguen en el chat de cada cliente. ¿Seguir?')) return;
+  var upd = { estado: 'descartado', notaStaff: 'No es un comprobante de pago', revisadoPor: (S.currentUser && S.currentUser.nombre) || 'Admin', revisadoEn: new Date().toISOString() };
+  var tandas = []; for(var i = 0; i < docs.length; i += 400) tandas.push(docs.slice(i, i + 400));
+  Promise.all(tandas.map(function(t){
+    var b = db.batch(); t.forEach(function(c){ b.update(db.collection('comprobantes').doc(c.id), upd); });
+    return b.commit().then(function(){ t.forEach(function(c){ Object.assign(c, upd); }); });
+  })).then(function(){
+    if(typeof logActividad === 'function') logActividad('comprobantes_descartados', 'pagos', '', { cuantos: docs.length });
+    toast(docs.length + ' foto(s) quitadas de la lista', 'success');
+    if(S.page === 'pagos' && typeof nav === 'function') nav('pagos');
+  }).catch(function(e){ toast('No se pudieron quitar: ' + (e.message || e), 'error'); if(S.page === 'pagos' && typeof nav === 'function') nav('pagos'); });
 }
 
 // Aprobar = abrir el modal normal de Registrar Pago, prellenado, y marcar el

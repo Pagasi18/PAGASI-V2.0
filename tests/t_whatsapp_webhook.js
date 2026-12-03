@@ -217,7 +217,10 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   ok('recibo en bolívares: el monto no entra como dólares', Ab.db26._lista('comprobantes/')[0].monto === null && Ab.db26._lista('comprobantes/')[0].leido.monto === 24820 && Ab.db26._lista('comprobantes/')[0].fecha === HOY);
   const An = armar(); An.cerebroFalso.leerComprobante = async () => ({ esComprobante: false, monto: null, moneda: '', fecha: '', referencia: '', banco: '' });
   await procesar.procesarMensaje(An.deps, imgC('wamid.r3'));
-  ok('una foto que no es recibo: va al equipo y se le avisa al cliente', An.db26._lista('comprobantes/')[0].monto === null && /no logro ver un pago/.test(An.enviados[0].t));
+  ok('una foto que no es recibo (cédula, recaudos): NO entra a la lista de Cobranza, queda en el chat y se le avisa al cliente', An.db26._lista('comprobantes/').length === 0 && /no logro ver un pago/.test(An.enviados[0].t));
+  const Arep = armar(); Arep.cerebroFalso.leerComprobante = async () => ({ esComprobante: true, monto: 25, moneda: 'USD', fecha: '', referencia: '', banco: '' });
+  await procesar.procesarMensaje(Arep.deps, imgC('wamid.rep')); await procesar.procesarMensaje(Arep.deps, imgC('wamid.rep'));
+  ok('el mismo mensaje entregado dos veces: un solo comprobante', Arep.db26._lista('comprobantes/').length === 1);
   const Af = armar(); Af.cerebroFalso.leerComprobante = async () => { throw new Error('sin saldo'); };
   await procesar.procesarMensaje(Af.deps, imgC('wamid.r4'));
   ok('si no se puede leer el recibo, entra igual a la bandeja', Af.db26._lista('comprobantes/').length === 1 && /Recibí tu comprobante/.test(Af.enviados[0].t));
