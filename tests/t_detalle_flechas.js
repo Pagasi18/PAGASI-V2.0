@@ -65,17 +65,22 @@ ok('...sin quitar los botones de siempre (Cerrar, Descargar): van a su derecha, 
   && /Cerrar<\/button>/.test(caja().innerHTML) && /Descargar PDF<\/button>/.test(caja().innerHTML) && /flex-wrap:wrap/.test(caja().style.cssText) && /justify-content:flex-end/.test(caja().style.cssText));
 ok('...y son los mismos botones, letra por letra, que fuera de Contratos', (() => { S.page = 'creditos'; ctx.openAmort('M-3'); const suelto = pie().innerHTML; S.page = 'contratos'; ctx.openAmort('M-3'); return suelto.length > 50 && caja().innerHTML === suelto; })());
 ok('...pintar dos veces no los duplica ni los pierde', (() => { const a0 = caja().innerHTML; ctx.detNavPintar('M-3'); return pie().children.length === 2 && caja().innerHTML === a0 && pie().children.filter(h => h.id === 'det-nav').length === 1; })());
-ok('...en un crédito del medio las dos están encendidas', !apagada('det-nav-ant') && !apagada('det-nav-sig'));
+ok('...en un crédito del medio las dos están encendidas (y sin el aspecto de apagadas)', !apagada('det-nav-ant') && !apagada('det-nav-sig') && !/opacity|not-allowed/.test(flechas().innerHTML));
 ok('...y cada una dice para qué es', /title="Crédito anterior \(flecha izquierda\)" aria-label="Crédito anterior"/.test(flechas().innerHTML) && /title="Crédito siguiente \(flecha derecha\)" aria-label="Crédito siguiente"/.test(flechas().innerHTML));
 ok('los botones no llevan el número del crédito escrito dentro del código', !/M-\d/.test(flechas().innerHTML) && /onclick="detNavIr\(-1\)"/.test(flechas().innerHTML) && /onclick="detNavIr\(1\)"/.test(flechas().innerHTML));
 ctx.detNavIr(-1);
 ok('la flecha izquierda pasa al crédito anterior (el más viejo: una fila más abajo)', /^M-2 /.test(titulo()));
 ctx.detNavIr(-1);
 ok('...y otra vez, al siguiente más viejo; ahí la izquierda queda apagada', /^M-1 /.test(titulo()) && apagada('det-nav-ant') && !apagada('det-nav-sig'));
+ok('...y se VE apagada (más clara y sin la manito), como las de «Ver contrato»; la otra no', /id="det-nav-ant"[^>]* style="opacity:\.35;cursor:not-allowed" disabled>/.test(flechas().innerHTML) && !/id="det-nav-sig"[^>]*(opacity|not-allowed)/.test(flechas().innerHTML));
 ok('...en el último no hay a dónde seguir: no hace nada', ctx.detNavIr(-1) === false && /^M-1 /.test(titulo()));
 ctx.detNavIr(1); ctx.detNavIr(1); ctx.detNavIr(1);
 ok('la flecha derecha vuelve hacia los más nuevos; en el primero queda apagada la derecha', /^M-4 /.test(titulo()) && apagada('det-nav-sig') && !apagada('det-nav-ant') && ctx.detNavIr(1) === false);
-ok('al pasar de uno a otro las flechas no se duplican y el detalle vuelve arriba', pie().children.filter(h => h.id === 'det-nav').length === 1 && pag.mbd.scrollTop === 0);
+ok('al pasar de uno a otro las flechas no se duplican', pie().children.filter(h => h.id === 'det-nav').length === 1);
+pag.mbd.scrollTop = 500; ctx.detNavIr(-1);
+ok('...y el detalle vuelve arriba', /^M-3 /.test(titulo()) && pag.mbd.scrollTop === 0);
+pag.mbd.scrollTop = 500;
+ok('...si no hay a dónde ir, se queda donde estaba leyendo', (() => { ctx.detNavIr(1); const r = ctx.detNavIr(1); return r === false && /^M-4 /.test(titulo()); })());
 
 // ════════ 2. Con el teclado ════════
 ctx.openAmort('M-3');
@@ -96,7 +101,11 @@ tecla('ArrowLeft');
 ok('...ni con el contrato abierto encima a pantalla completa (ahí las teclas son del contrato)', /^M-4 /.test(titulo()));
 pag['contrato-overlay'].style.display = 'none'; tecla('ArrowLeft');
 ok('...al cerrarlo, vuelven a funcionar', /^M-3 /.test(titulo()));
-delete pag['contrato-overlay'];
+// con «Ver contrato» ya usado en la sesión (queda escondido) y la lista negra encima: las teclas tampoco tocan el detalle
+pag['ln-ventana'] = Object.assign(elemento('ln-ventana'), { style: { display: 'flex' } });
+const nLn = cierres.length; tecla('ArrowLeft'); tecla('Escape');
+ok('...ni con la ventana de la lista negra encima, aunque el contrato a pantalla completa exista escondido', /^M-3 /.test(titulo()) && cierres.length === nLn && pag.ov.style.display !== 'none');
+delete pag['ln-ventana']; delete pag['contrato-overlay'];
 const antes = cierres.length; ev = tecla('Escape');
 ok('Esc cierra la ventana «Detalle del Crédito»', cierres.length === antes + 1 && pag.ov.style.display === 'none' && ev.frenado === true);
 ok('...y con la ventana cerrada las teclas ya no hacen nada', (() => { const t = titulo(), n = cierres.length; tecla('ArrowLeft'); tecla('Escape'); return titulo() === t && cierres.length === n && !flechas(); })());
@@ -111,8 +120,26 @@ ok('si el crédito abierto no está en el listado visible, se usa el orden de to
 listado(['M-1']); ctx.openAmort('M-1');
 ok('con un solo contrato en la lista, las dos flechas salen apagadas', apagada('det-nav-ant') && apagada('det-nav-sig'));
 listado(['M-4', 'M-3', 'M-2', 'M-1']);
-ctx.openAmort('M-3'); listado(['M-3']); ctx.detNavIr(-1);
+// con el buscador puesto solo se ven M-4 y M-2; con la ventana abierta el listado de atrás se redibuja entero
+listado(['M-4', ['M-3'], 'M-2', ['M-1']]); ctx.openAmort('M-4'); listado(['M-4', 'M-3', 'M-2', 'M-1']);
+ctx.detNavIr(-1);
 ok('mientras se pasa de uno a otro el orden no cambia, aunque el listado de atrás se redibuje', /^M-2 /.test(titulo()));
+ok('...y las flechas se apagan según ESE orden (M-2 es el último de lo que se buscó)', apagada('det-nav-ant') && !apagada('det-nav-sig') && ctx.detNavIr(-1) === false && /^M-2 /.test(titulo()));
+ctx.detNavIr(1);
+ok('...de vuelta igual: al primero de lo que se buscó, sin pasar por los escondidos', /^M-4 /.test(titulo()) && apagada('det-nav-sig') && ctx.detNavIr(1) === false);
+ctx.closeM(); ctx.openAmort('M-4');
+ok('...al abrir otro desde el listado, el orden vuelve a ser el que se ve', (() => { ctx.detNavIr(-1); return /^M-3 /.test(titulo()); })());
+// un crédito que el detalle no puede abrir (número guardado como número) no deja la flecha trancada: se salta
+S.creds.push(cred(9, { id: 7 })); listado(['M-4', '7', 'M-3', 'M-2', 'M-1']);
+ctx.openAmort('M-4');
+ok('un crédito que el detalle no puede abrir se salta (la flecha no se queda trancada)', ctx.detNavIr(-1) === true && /^M-3 /.test(titulo()));
+S.creds = S.creds.filter(c => c.id !== 7);
+// borraron el crédito vecino con la ventana abierta: la flecha no hace nada (y no dice que hizo)
+listado(['M-4', 'M-3', 'M-2', 'M-1']); ctx.openAmort('M-4');
+const todosLosCreds = S.creds; S.creds = S.creds.filter(c => c.id !== 'M-3');
+const evQ = tecla('ArrowLeft');
+ok('si el crédito vecino ya no existe, la flecha no hace nada ni frena la tecla', /^M-4 /.test(titulo()) && !evQ.frenado && ctx.detNavIr(-1) === false);
+S.creds = todosLosCreds;
 listado(['M-4', 'M-3', 'M-2', 'M-1']); ctx.closeM();
 
 // ════════ 4. Fuera de Contratos, nada cambia ════════
