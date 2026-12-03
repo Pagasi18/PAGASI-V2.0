@@ -3557,6 +3557,13 @@ function _wzGuardar(){
     impresion: WZ.impresion||'',
     conocio: WZ.conocio||''
   };
+  // (2-dic-2026) El crédito nace con el SELLO de su contrato (logic/contratos-ga.js): así, cuando llegue
+  // otro contrato o le cambien la fecha, este sigue imprimiendo el suyo. Las solicitudes que van a
+  // Aprobaciones todavía no se firman: reciben el sello el día que se aprueban.
+  if(newCred.estado !== 'pendiente_revision' && typeof _gaSelloNuevo === 'function'){
+    var _selloCtr = _gaSelloNuevo(newCred.fecha);
+    if(_selloCtr) Object.assign(newCred, _selloCtr);
+  }
   S.creds.push(newCred);
   // Alta con candado: si el numero ya esta ocupado NO lo pisamos. Antes, un
   // set() sobre un ID existente borraba la venta de otro cliente sin avisar

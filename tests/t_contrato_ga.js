@@ -4,6 +4,8 @@
 // abogado: el anexo «Pago exclusivo en dólares estadounidenses» (3.14 bis). Desde ese día lo imprimen
 // los créditos nuevos de PAGASI 26; los anteriores, y todos los de PAGASI 18, conservan su hoja.
 // 1-dic-2026: «USD Consolidado»: el abogado metió esa hoja dentro de la 3.14 y la 3.15 (sección 10 de estas pruebas).
+// 2-dic-2026: «Revisión fiscal»: cambia la cuenta (principal solo el vehículo, gasto con IVA aparte) y cada crédito
+// nuevo lleva un sello para que su contrato no cambie nunca hacia atrás (sección 11).
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 let pass = 0, fail = 0;
@@ -286,17 +288,134 @@ ok('...sin cambiar el orden del texto: 15.11, 15.12, cierre, firmas, Anexo A', /
 // Cada cláusula con «§» en el lugar de los datos. Si una de estas huellas cambia, alguien tocó el texto del
 // contrato: compáralo con el documento del abogado antes de aceptar la huella nueva.
 const crypto = require('crypto');
-const huella = (consolidado, hayFiador) => {
-  const fijos = { hayFiador, consolidado, b(){ return '§'; } };
+const huella = (consolidado, hayFiador, fiscal) => {
+  const fijos = { hayFiador, consolidado, fiscal: !!fiscal, b(){ return '§'; } };
   const Dp = new Proxy(fijos, { get(o, k){ return (k in o) ? o[k] : '§'; } });
   const txt = ctx._GA_CUERPO.map(fn => fn(Dp)).filter(x => x && String(x).trim()).concat([ctx._GA_CIERRE]).join('\n').replace(/<[^>]+>/g, '');
   return crypto.createHash('sha256').update(txt).digest('hex').slice(0, 16);
 };
 const HUELLAS = { nuevo:'828131478941889e', nuevoFiador:'73143d2782a55eb8', anterior:'3e8dd21e19fc1504', anteriorFiador:'c5dbc14f521ce9dd' };
-const hoy4 = { nuevo:huella(true, false), nuevoFiador:huella(true, true), anterior:huella(false, false), anteriorFiador:huella(false, true) };
+const hoy4 = { nuevo:huella(true, false, false), nuevoFiador:huella(true, true, false), anterior:huella(false, false, false), anteriorFiador:huella(false, true, false) };
 ok('el cuerpo del contrato nuevo es el que se comparó con el documento del abogado (sin fiador y con fiador)', hoy4.nuevo === HUELLAS.nuevo && hoy4.nuevoFiador === HUELLAS.nuevoFiador);
 ok('...y el de los créditos anteriores sigue siendo el que firmaron', hoy4.anterior === HUELLAS.anterior && hoy4.anteriorFiador === HUELLAS.anteriorFiador);
 if (process.env.HUELLAS) console.log('HUELLAS ' + JSON.stringify(hoy4));
+
+// ════════ 11. «Revisión fiscal» (2-dic-2026): cambia la cuenta, y SOLO hacia adelante ════════
+// El abogado mandó el contrato otra vez. Ahora el principal es solo el saldo del vehículo, el Gasto Administrativo
+// es un precio alzado fuera del monto financiado, sin intereses y con su IVA aparte, y la 3.20 es otra. El encargo:
+// «cuando hemos subido contratos se cambian todos los viejos retroactivamente; con este que solo cambien hacia adelante».
+en26();
+const FISCAL = ctx._CONTRATO_GA_FISCAL_DESDE;
+const antesDe = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const VAR = ctx._gaVarianteDe;
+ok('la revisión fiscal rige desde el 3-dic-2026, después del consolidado', FISCAL === '2026-12-03' && FISCAL > CORTE);
+ok('a cada crédito le toca el texto de su fecha: hoja de dólares, consolidado o revisión fiscal',
+  VAR({ fecha:'2026-11-24' }) === 'anexo' && VAR({ fecha:antesDe(CORTE) }) === 'anexo' && VAR({ fecha:CORTE }) === 'consolidado' && VAR({ fecha:antesDe(FISCAL) }) === 'consolidado'
+  && VAR({ fecha:FISCAL }) === 'fiscal' && VAR({ fecha:'2027-06-01' }) === 'fiscal');
+ok('una fecha que no se entiende no cae en un contrato nuevo', VAR({ fecha:'31/12/2026' }) === 'anexo' && VAR({}) === 'anexo' && VAR(null) === 'anexo');
+
+// ── El sello: lo que hace que nada cambie hacia atrás ──
+ok('el SELLO del crédito manda sobre la fecha: aunque le cambien la fecha, imprime el contrato con el que nació',
+  VAR({ fecha:'2027-03-01', contratoTexto:'consolidado' }) === 'consolidado' && VAR({ fecha:'2027-03-01', contratoTexto:'anexo' }) === 'anexo' && VAR({ fecha:'2026-11-25', contratoTexto:'fiscal' }) === 'fiscal');
+ok('...y un sello que no existe no se obedece', VAR({ fecha:FISCAL, contratoTexto:'otro' }) === 'fiscal' && VAR({ fecha:CORTE, contratoTexto:'' }) === 'consolidado');
+ok('un crédito que nace hoy recibe su sello: la versión y el texto de ese día', JSON.stringify(ctx._gaSelloNuevo(FISCAL)) === JSON.stringify({ contratoVersion:'ga', contratoTexto:'fiscal' })
+  && JSON.stringify(ctx._gaSelloNuevo(CORTE)) === JSON.stringify({ contratoVersion:'ga', contratoTexto:'consolidado' }) && ctx._gaSelloNuevo('2027-05-05T10:00:00').contratoTexto === 'fiscal');
+ok('...sin fecha, con una fecha rara o antes del 24-nov no se graba nada', ctx._gaSelloNuevo('') === null && ctx._gaSelloNuevo('03/12/2026') === null && ctx._gaSelloNuevo('2026-11-20') === null && ctx._gaSelloNuevo(undefined) === null);
+en18();
+ok('...y en PAGASI 18 tampoco', ctx._gaSelloNuevo(FISCAL) === null);
+en26();
+const creSrc = fs.readFileSync(path.join(ROOT, 'logic/creditos.js'), 'utf8'), aprSrc = fs.readFileSync(path.join(ROOT, 'logic/aprobaciones.js'), 'utf8');
+const iNuevo = creSrc.indexOf('var newCred = {'), iPush = creSrc.indexOf('S.creds.push(newCred);');
+const tramoSello = creSrc.slice(iNuevo, iPush);
+ok('al CREAR un crédito se le pone el sello antes de guardarlo (las solicitudes que van a Aprobaciones, no todavía)',
+  iNuevo > 0 && iPush > iNuevo && /if\(newCred\.estado !== 'pendiente_revision' && typeof _gaSelloNuevo === 'function'\)\{\s*var _selloCtr = _gaSelloNuevo\(newCred\.fecha\);\s*if\(_selloCtr\) Object\.assign\(newCred, _selloCtr\);/.test(tramoSello));
+const iAct = aprSrc.indexOf("c.estado = 'activo';"), iSave = aprSrc.indexOf('DB.saveCred(c)', iAct);
+ok('al APROBAR una solicitud se le pone el sello del día en que se aprueba, sin pisar uno que ya tenga',
+  iAct > 0 && iSave > iAct && /if\(!c\.contratoTexto && typeof _gaSelloNuevo === 'function'\)\{\s*var _selloCtr = _gaSelloNuevo\([^;]*hoyLocalISO\(\)[^;]*\);\s*if\(_selloCtr\) Object\.assign\(c, _selloCtr\);/.test(aprSrc.slice(iAct, iSave)));
+ok('editar un crédito no borra su sello: las dos ediciones mezclan los cambios sobre lo que ya tenía', /Object\.assign\(S\.creds\[_ei\], _upd\);/.test(creSrc) && !/contratoTexto\s*:/.test(creSrc.slice(creSrc.indexOf('S.saveFn = function(){\n    var upd = {'), creSrc.indexOf('S.saveFn = function(){\n    var upd = {') + 1500)));
+
+// ── La cuenta nueva (moto de 1.700, inicial 700, 20 cuotas de 97) ──
+const FF = ctx._gaFiscalFinanzas({ precio:1700, ini:700, cuotaQ:97, totalCuotas:20, fecha:FISCAL });
+const r2 = x => Math.round(x * 100) / 100, suma = k => r2(FF.filas.reduce((a, f) => a + f[k], 0));
+ok('el principal es SOLO el saldo del vehículo: 1.700 − 700 = 1.000', FF.principal === 1000 && FF.capital === 1000 && suma('capital') === 1000 && FF.filas[19].saldo === 0);
+ok('solo el principal paga el 12 % anual (sistema francés): 53,32 de intereses, no 98,22', FF.pago === 52.67 && FF.intereses === 53.32 && suma('interes') === 53.32 && FF.filas[0].interes === 5 && FF.filas[0].capital === 47.67);
+ok('el resto de cada cuota es el Gasto Administrativo con su IVA por dentro: 764,46 + 122,22', FF.gasto === 764.46 && FF.iva === 122.22 && suma('gasto') === 764.46 && suma('iva') === 122.22 && FF.filas[0].gasto === 38.22 && FF.filas[0].iva === 6.11);
+ok('la cuota del cliente NO cambia: cada fila suma 97 y el total sigue siendo 1.940', FF.filas.every(f => f.cuota === 97 && r2(f.capital + f.interes + f.gasto + f.iva) === 97) && FF.MTA === 1940 && r2(FF.capital + FF.intereses + FF.gasto + FF.iva) === 1940);
+ok('el IVA de cada cuota es el 16 % de su gasto (al centavo)', FF.filas.every(f => Math.abs(f.iva - f.gasto * 0.16) < 0.011));
+ok('los saldos bajan cuota a cuota y cierran en cero', FF.filas.every((f, j) => j === 0 || (f.saldo < FF.filas[j - 1].saldo && f.saldoGasto < FF.filas[j - 1].saldoGasto)) && FF.filas[19].saldoGasto === 0 && FF.filas[0].saldoGasto === r2(764.46 - 38.22));
+const raro = ctx._gaFiscalFinanzas({ precio:1700, ini:700, cuotaQ:40, totalCuotas:20, fecha:FISCAL });
+ok('si la cuota fuera menor que el 12 %, el gasto queda en cero (nunca negativo)', raro.gasto === 0 && raro.iva === 0 && raro.filas.every(f => f.gasto === 0 && f.iva === 0));
+ok('otros plazos también cuadran: 12, 18, 24 y 36 cuotas', [12, 18, 24, 36].every(n => { const x = ctx._gaFiscalFinanzas({ precio:2350, ini:900, cuotaQ:131.5, totalCuotas:n, fecha:FISCAL });
+  return x.filas.length === n && x.filas[n - 1].saldo === 0 && x.filas[n - 1].saldoGasto === 0 && x.MTA === r2(131.5 * n) && r2(x.capital + x.intereses + x.gasto + x.iva) === x.MTA && x.capital === 1450; }));
+
+// ── El contrato que imprime un crédito nuevo ──
+S.creds = [Object.assign(cred('M-30', 'K1'), { fecha:FISCAL, creado:FISCAL + 'T14:30:00.000Z' }), Object.assign(cred('M-31', 'K2'), { fecha:FISCAL }),
+  Object.assign(cred('M-32', 'K1'), { fecha:antesDe(FISCAL) }), Object.assign(cred('M-33', 'K1'), { fecha:'2027-02-01', contratoVersion:'ga', contratoTexto:'consolidado' }),
+  Object.assign(cred('M-34', 'K1'), { fecha:'2026-11-25', contratoVersion:'ga', contratoTexto:'fiscal' }), Object.assign(cred('M-35', 'K1'), { fecha:'2026-11-26' })];
+const hf = ctx._htmlContratoGA('M-30'), tfz = limpio(hf);
+ok('sigue siendo la misma versión del sistema (no hay opción nueva en el desplegable)', V(S.creds[0]) === 'ga' && (ctx.PG.contratos().match(/<option value="ga"/g) || []).length === 1);
+ok('1.1: el financiamiento es solo para el precio del vehículo', /con destino único y exclusivo al pago del precio de adquisición del Vehículo al Concesionario, por el monto/.test(tfz) && !/al Concesionario y del Gasto Administrativo/.test(tfz));
+ok('2: el Gasto Administrativo es un precio alzado, más IVA, fuera del monto financiado y sin intereses',
+  /2\.1 Concepto\. El Gasto Administrativo constituye una contraprestación convenida a precio alzado \(forfait\) por la estructuración y administración operativa del crédito, independiente del principal y de los intereses, sujeta únicamente a los ajustes de la Sección 3\.20 y a la legislación aplicable\./.test(tfz)
+  && /2\.2 Monto\. El Gasto Administrativo inicial asciende a US\$ 764\.46, más IVA a la alícuota legal aplicable \(16% de referencia\)\. Se paga fraccionadamente según el Anexo A, sin integrar el Monto Financiado ni generar intereses financieros\./.test(tfz));
+ok('3.3 a 3.5: principal 1.000, intereses 53,32 y total 1.940',
+  /3\.3 Monto Financiado\. El principal asciende exclusivamente a US\$ 1,000\.00, equivalente al Precio del Vehículo menos la Inicial y desembolsado al Concesionario conforme a la Sección 1\.2\. No incluye Gasto Administrativo, IVA ni intereses\./.test(tfz)
+  && /3\.4 Intereses Financieros\. El principal insoluto devengará intereses a tasa fija del 12% anual, sobre base de 360 días y períodos de 15 días, mediante amortización francesa\. El Gasto Administrativo y sus tributos no devengarán intereses financieros\. Total previsto: US\$ 53\.32, según Anexo A\./.test(tfz)
+  && /3\.5 Monto Total Adeudado\. Es la suma del principal, intereses financieros previstos y Gasto Administrativo, más los tributos legalmente aplicables, identificados separadamente: US\$ 1,940\.00 \([^)]*MIL NOVECIENTOS CUARENTA[^)]*\), sin perjuicio de ajustes válidos, mora y demás conceptos legalmente exigibles\./i.test(tfz));
+ok('3.8, 3.12, 3.13 y 3.16 traen las frases nuevas', /la porción del Gasto Administrativo y el IVA aplicable, identificados separadamente en el Anexo “A”\./.test(tfz) && /3\.12 Intereses Moratorios\. Las porciones de principal vencidas e insolutas de cada Cuota Quincenal generarán/.test(tfz)
+  && /\(v\) al Gasto Administrativo vencido y sus tributos legalmente exigibles; y \(vi\) a la Cuota Quincenal del período en curso\./.test(tfz) && /por tratarse de una contraprestación a precio alzado, sin perjuicio de la Sección 3\.20 y los derechos irrenunciables del Comprador\./.test(tfz));
+ok('3.18: el gasto se factura con IVA, sin meterlo en el principal', /3\.18 Impuestos\. Cada Parte asumirá los tributos que legalmente le correspondan\. La recuperación del principal no constituye contraprestación de Pagasi por servicios y se registrará separadamente\. El Gasto Administrativo se facturará con IVA a la alícuota legal aplicable \(16% de referencia\), sin incorporar dicho impuesto al principal\./.test(tfz));
+ok('3.20: la nueva, con el desfase entre el INPC y la tasa BCV y sus cuatro literales', /3\.20 Ajuste variable del Gasto Administrativo y preservación del equilibrio económico\./.test(tfz) && /\(a\) Desfase interno\. Se comparará la variación acumulada del INPC de Venezuela publicado por el BCV/.test(tfz)
+  && /igual o superior al 5%/.test(tfz) && /\(b\) Cálculo\./.test(tfz) && /\(c\) Notificación y aceptación\./.test(tfz) && /\(d\) Pago anticipado\. Dentro de los diez \(10\) días continuos/.test(tfz) && !/CPI-U/.test(tfz) && !/Criterios objetivos/.test(tfz));
+ok('9.4: «el Gasto Administrativo legalmente exigible»', /el Gasto Administrativo legalmente exigible, y los daños y perjuicios acreditados/.test(tfz) && !/Gasto Administrativo efectivamente causado/.test(tfz));
+ok('la 3.14 y la 3.15 siguen siendo las del consolidado y no hay hoja suelta de dólares', parr(tfz, '3.14 Moneda', '3.15 Medios de Pago.') === N314 && parr(tfz, '3.15 Medios de Pago.', '3.16 Pago Anticipado.') === N315 && !/3\.14 bis|ANEXO CONTRACTUAL/.test(tfz));
+const anexoA = tfz.slice(tfz.indexOf('ANEXO “A” — CRONOGRAMA DE PAGOS'), tfz.indexOf('ANEXO “B”'));
+ok('Anexo A: el resumen con cada concepto aparte', /Precio del Vehículo: US\$ 1,700\.00 · Inicial: US\$ 700\.00 · Principal: US\$ 1,000\.00 · Intereses financieros \(12% anual\): US\$ 53\.32 · Gasto Administrativo: US\$ 764\.46 · IVA aplicable: US\$ 122\.22 · Total: US\$ 1,940\.00\. Mora: 3% anual conforme a la Sección 3\.12\. Número de cuotas: 20\./.test(anexoA));
+ok('...la tabla con sus ocho columnas, una fila por cuota y los totales', /Cuota \/ fecha Principal Interés Gasto adm\. IVA Total Saldo principal Saldo gasto/.test(anexoA) && (hf.slice(hf.indexOf('ANEXO “A”'), hf.indexOf('ANEXO “B”')).match(/<tr style="break-inside:avoid/g) || []).length === 20
+  && /1 · \d+ dic 26 47\.67 5\.00 38\.22 6\.11 97\.00 952\.33 726\.24/.test(anexoA) && /Totales 1,000\.00 53\.32 764\.46 122\.22 1,940\.00/.test(anexoA));
+ok('...y la nota del abogado, con la aceptación y la firma del Comprador', /La amortización del principal \(recuperación de capital, no sujeta a IVA como servicio de Pagasi\), los intereses y el Gasto Administrativo se registran independientemente\. El IVA del Gasto Administrativo se desglosa a la alícuota legal aplicable\. Otros tributos, si proceden, se detallarán separadamente\. El Comprador declara conocer y aceptar el cronograma\./.test(anexoA) && /Por el Comprador/.test(anexoA) && !/Completar una fila/.test(anexoA));
+const anexoB = tfz.slice(tfz.indexOf('ANEXO “B”'), tfz.indexOf('ANEXO “C”'));
+ok('Anexo B: precio alzado con su IVA, los servicios y la aceptación', /B\.1 Contraprestación a precio alzado US\$ 764\.46, independiente del principal, más IVA aplicable: US\$ 122\.22\./.test(anexoB) && /B\.2 Servicios de estructuración y administración operativa del crédito/.test(anexoB)
+  && /El Comprador acepta el monto y su pago fraccionado conforme al Anexo A y los ajustes de la Sección 3\.20\./.test(anexoB) && /Por Pagasi/.test(anexoB) && !/efectivamente causados/.test(anexoB));
+ctx._empresa.gastoAdmServicios = 'Análisis del expediente, <b>gestión</b> de cobranza y administración del crédito';
+ok('...si la ficha de la empresa trae el detalle de los servicios, lo imprime (sin dejar pasar código)', /Análisis del expediente, &lt;b&gt;gestión&lt;\/b&gt; de cobranza y administración del crédito/.test(ctx._htmlContratoGA('M-30')));
+delete ctx._empresa.gastoAdmServicios;
+ok('los anexos A, B y C siguen yendo enteros, y los C y D no cambiaron', ['ANEXO “A” — CRONOGRAMA DE PAGOS', 'ANEXO “B” — DETALLE DEL GASTO ADMINISTRATIVO', 'ANEXO “C” — CONSTANCIA DE RECEPCIÓN DEL VEHÍCULO'].every(x => /break-inside:avoid;page-break-inside:avoid"><div[^>]*>$/.test(hf.slice(0, hf.indexOf(x))))
+  && /ANEXO “D” — RECAUDOS/.test(tfz) && /Llaves recibidas/.test(tfz));
+ok('ninguna casilla del abogado quedó como texto de plantilla', !/\[[A-ZÁÉÍÓÚÑ /]{3,}\]/.test(tfz) && !/undefined|NaN|\[object/.test(tfz));
+const tff = limpio(ctx._htmlContratoGA('M-31'));
+ok('con fiador: mismo texto y misma cuenta, con su cláusula 14 y el Fiador aceptando el cronograma', /14\. FIANZA/.test(tff) && /US\$ 764\.46/.test(tff) && /El Comprador y el Fiador declaran conocer y aceptar el cronograma\./.test(tff) && /3\.20 Ajuste variable/.test(tff));
+
+// ── Y lo de antes NO cambia ──
+const tAyer = limpio(ctx._htmlContratoGA('M-32'));
+ok('un crédito del día anterior conserva su texto Y SU CUENTA: gasto 841,78 dentro del monto financiado de 1.841,78 e intereses 98,22',
+  /2\.2 Monto\. El monto único y total del Gasto Administrativo es la cantidad de US\$ 841\.78, incluido dentro del Monto Financiado/.test(tAyer) && /asciende a US\$ 1,841\.78/.test(tAyer) && /asciende a US\$ 98\.22\./.test(tAyer)
+  && /3\.20 Ajuste de Cuotas y Preservación del Equilibrio Económico Contractual/.test(tAyer) && /CPI-U/.test(tAyer) && !/precio alzado|IVA aplicable|Desfase interno|764\.46/.test(tAyer) && parr(tAyer, '3.14 Moneda', '3.15 Medios de Pago.') === N314);
+ok('...igual que uno de noviembre, con su hoja de dólares', (() => { const x = limpio(ctx._htmlContratoGA('M-35')); return /3\.14 bis/.test(x) && /US\$ 841\.78/.test(x) && !/precio alzado/.test(x); })());
+const tSello = limpio(ctx._htmlContratoGA('M-33'));
+ok('un crédito con sello «consolidado» lo conserva aunque su fecha diga febrero de 2027', /US\$ 841\.78/.test(tSello) && /CPI-U/.test(tSello) && !/precio alzado|3\.14 bis/.test(tSello));
+ok('...y uno con sello «fiscal» imprime el nuevo aunque su fecha sea de noviembre', (() => { const x = limpio(ctx._htmlContratoGA('M-34')); return /precio alzado/.test(x) && /US\$ 764\.46/.test(x) && !/3\.14 bis/.test(x); })());
+S.creds[0].fecha = '2026-11-28'; S.creds[0].contratoTexto = 'fiscal'; S.creds[0].contratoVersion = 'ga';
+ok('cambiarle la «Fecha de inicio» a un crédito sellado no le cambia el contrato', /precio alzado/.test(limpio(ctx._htmlContratoGA('M-30'))) && V(S.creds[0]) === 'ga');
+S.creds[0].fecha = FISCAL; delete S.creds[0].contratoTexto; delete S.creds[0].contratoVersion;
+ok('«Contratos del día»: el día del corte saca la revisión fiscal; el anterior, el consolidado', /precio alzado/.test(ctx._htmlContratosDelDia(FISCAL)) && !/precio alzado/.test(ctx._htmlContratosDelDia(antesDe(FISCAL))) && /CPI-U/.test(ctx._htmlContratosDelDia(antesDe(FISCAL))));
+en18();
+ok('PAGASI 18 sigue sin imprimir ninguno de estos', V({ id:'CRED-960', fecha:FISCAL }) === 'protect' && ctx._gaOpcionHtml({ id:'CRED-960', fecha:FISCAL }) === '');
+en26();
+
+// ── Las huellas: el texto de CADA contrato, también los viejos ──
+const HUELLAS_FISCAL = { fiscal:'072e69fe0066d878', fiscalFiador:'88cb1193c975ee00' };
+ok('el cuerpo de la revisión fiscal es el que se comparó con el documento del abogado (sin fiador y con fiador)', huella(true, false, true) === HUELLAS_FISCAL.fiscal && huella(true, true, true) === HUELLAS_FISCAL.fiscalFiador);
+ok('...y agregarla no movió una letra del consolidado ni del de noviembre', huella(true, false, false) === HUELLAS.nuevo && huella(true, true, false) === HUELLAS.nuevoFiador && huella(false, false, false) === HUELLAS.anterior && huella(false, true, false) === HUELLAS.anteriorFiador);
+const huellaV3 = hayFiador => {
+  const fn = () => '§', fijos = { hayFiador, b: fn, recaudo: fn, num: fn, V: fn, USD: fn, T: fn, fmt: fn };
+  const Dp = new Proxy(fijos, { get(o, k){ return (k in o) ? o[k] : '§'; } });
+  const txt = ctx._PROTECT_CUERPO.map(f => f(Dp)).filter(x => x && String(x).trim()).join('\n').replace(/<[^>]+>/g, '');
+  return crypto.createHash('sha256').update(txt).digest('hex').slice(0, 16);
+};
+const HUELLAS_V3 = { protect:'0c46eda86449510b', protectFiador:'2c775de5ff530104' };
+ok('el contrato de Pagasi Protect (el de los créditos hasta el 23-nov) tampoco cambia: su texto tiene huella', huellaV3(false) === HUELLAS_V3.protect && huellaV3(true) === HUELLAS_V3.protectFiador);
+if (process.env.HUELLAS) console.log('HUELLAS2 ' + JSON.stringify({ F1:huella(true, false, true), F2:huella(true, true, true), P1:huellaV3(false), P2:huellaV3(true) }));
 
 console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
 process.exit(fail ? 1 : 0);
