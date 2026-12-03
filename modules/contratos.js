@@ -393,3 +393,78 @@ function ctrAlCerrarTodos(){
   ctrAlPintar();
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// FLECHAS EN «DETALLE DEL CRÉDITO» (Luis Márquez, Verificación — «Visualización de Contratos II», 2-dic-2026)
+// ══════════════════════════════════════════════════════════════════════════
+// En Contratos, al tocar una fila se abre «Detalle del Crédito». Abajo a la izquierda van dos flechas: la de la
+// izquierda pasa al crédito anterior y la de la derecha al siguiente, en el mismo orden y con el mismo sentido que
+// las flechas de «Ver contrato» (anterior = el más viejo; siguiente = el más nuevo). En el primero o el último, la
+// flecha que no lleva a ningún lado sale apagada. Con el teclado: flecha izquierda, flecha derecha y Esc para cerrar.
+// Solo dentro de Contratos: el mismo detalle abierto desde Créditos, Cobranza o un cliente queda como estaba.
+var _detNav = { ids: [], actual: '' };
+function detNavAqui(){ return typeof S !== 'undefined' && !!S && S.page === 'contratos'; }
+function detNavPintar(id){
+  var pie = (typeof document !== 'undefined') ? document.getElementById('mft') : null;
+  if(!pie) return false;
+  var viejo = document.getElementById('det-nav');
+  if(viejo && viejo.parentNode) viejo.parentNode.removeChild(viejo);
+  var cajaVieja = document.getElementById('det-nav-botones');
+  if(cajaVieja && cajaVieja.parentNode === pie) pie.innerHTML = cajaVieja.innerHTML;   // el pie, como lo dejó openAmort
+  if(!detNavAqui() || typeof ctrNavVecino !== 'function'){ _detNav = { ids: [], actual: '' }; return false; }
+  // El orden es el de las filas que se ven en el listado; si el crédito no está entre ellas (un filtro puesto), el de todos
+  var ids = (typeof ctrNavIdsDelListado === 'function') ? ctrNavIdsDelListado() : [];
+  if(ids.indexOf(String(id)) < 0) ids = (typeof ctrIdsOrdenados === 'function') ? ctrIdsOrdenados(S.creds) : [];
+  _detNav = { ids: ids, actual: String(id) };
+  var ant = ctrNavVecino(ids, id, -1), sig = ctrNavVecino(ids, id, 1);
+  var d = document.createElement('div');
+  d.id = 'det-nav';
+  // margin-right:auto: en un teléfono las flechas quedan en su propia línea, y ahí también van a la izquierda
+  d.style.cssText = 'display:flex;gap:6px;flex:0 0 auto;align-self:flex-end;margin-right:auto';
+  d.innerHTML = '<button type="button" class="btn btn-g" id="det-nav-ant" onclick="detNavIr(-1)" title="Crédito anterior (flecha izquierda)" aria-label="Crédito anterior"' + (ant ? '' : ' disabled') + '>←</button>'
+              + '<button type="button" class="btn btn-g" id="det-nav-sig" onclick="detNavIr(1)" title="Crédito siguiente (flecha derecha)" aria-label="Crédito siguiente"' + (sig ? '' : ' disabled') + '>→</button>';
+  // Los botones de siempre no caben en una línea junto a las flechas: pasan a una caja a la derecha que usa dos
+  // líneas si hace falta, y las flechas quedan abajo a la izquierda. (Son botones recién escritos por openAmort,
+  // con su onclick en el propio botón: volver a escribirlos no les quita nada.)
+  var caja = document.createElement('div');
+  caja.id = 'det-nav-botones';
+  caja.style.cssText = 'display:flex;flex-wrap:wrap;gap:7px;justify-content:flex-end;flex:1 1 320px;min-width:0';
+  caja.innerHTML = pie.innerHTML;
+  pie.innerHTML = '';
+  pie.appendChild(d);
+  pie.appendChild(caja);
+  return true;
+}
+// ¿Está a la vista el detalle con sus flechas? (la ventana abierta y el pie todavía con ellas)
+function detNavAbierto(){
+  if(!_detNav.actual || typeof document === 'undefined') return false;
+  var ov = document.getElementById('ov');
+  return !!(ov && ov.style && ov.style.display !== 'none' && document.getElementById('det-nav'));
+}
+function detNavIr(paso){
+  if(!detNavAbierto() || typeof ctrNavVecino !== 'function' || typeof openAmort !== 'function') return false;
+  var v = ctrNavVecino(_detNav.ids, _detNav.actual, paso);
+  if(!v) return false;
+  var ids = _detNav.ids;
+  openAmort(v);
+  // el orden no cambia mientras se pasa de uno a otro, aunque el listado de atrás se redibuje
+  if(_detNav.actual === String(v)) _detNav.ids = ids;
+  var cuerpo = document.getElementById('mbd'); if(cuerpo) cuerpo.scrollTop = 0;
+  return true;
+}
+function detNavTecla(ev){
+  if(!ev || !detNavAbierto()) return false;
+  if(ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return false;
+  // con otra ventana encima (el contrato a pantalla completa, la lista negra) las teclas son de esa ventana
+  var encima = document.getElementById('contrato-overlay') || document.getElementById('ln-ventana');
+  if(encima && (!encima.style || encima.style.display !== 'none')) return false;
+  var t = ev.target, tag = (t && t.tagName) ? String(t.tagName).toUpperCase() : '';
+  if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return false;
+  var hecho = false;
+  if(ev.key === 'ArrowLeft') hecho = detNavIr(-1);
+  else if(ev.key === 'ArrowRight') hecho = detNavIr(1);
+  else if(ev.key === 'Escape'){ if(typeof closeM === 'function'){ closeM(); hecho = true; } }
+  if(hecho && ev.preventDefault) ev.preventDefault();
+  return hecho;
+}
+if(typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', detNavTecla);
+

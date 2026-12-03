@@ -638,6 +638,9 @@ function openAmort(id){
   var _cliAmort = S.clientes.find(function(x){return (c.clienteId&&String(x.id)===String(c.clienteId))||(c.cliId&&String(x.id)===String(c.cliId))||x.nombre===c.cli;});
   if(_cliAmort) _cliIdAmort = _cliAmort.id;
   $('mft').innerHTML='<button class="btn btn-g" onclick="closeM()">Cerrar</button>'+(_cliIdAmort?'<button class="btn btn-g" onclick="closeM();verCliente(\''+_cliIdAmort+'\')" >Ver perfil</button>':'')+(estadoCred==='activo'?'<button class="btn btn-g" onclick="closeM();openPagoRapido(\''+c.id+'\')" >Registrar pago</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof _cobPuedeAcordar==='function'&&_cobPuedeAcordar())?'<button class="btn btn-g" onclick="acuerdoAcordar(\''+c.id+'\')" title="Acordar pago mensual con fecha de compromiso">\ud83d\uddd3\ufe0f '+(c.fechaCompromiso?('Acuerdo: '+c.fechaCompromiso):'Acordar mensual')+'</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof isAdminUser==='function'&&isAdminUser())?'<button class="btn btn-g" onclick="cargoExtraAbrir(\''+c.id+'\')" title="Algo que se financia después de la moto (aceite, cauchos, casco…): se suma a las próximas cuotas">＋ Cargo extra</button>':'')+'<button class="btn btn-g" onclick="descargarEstadoPDF()">↓ Descargar estado</button><button class="btn btn-p" onclick="descargarAmortPDF()">↓ Descargar PDF</button>';
+  // (2-dic-2026, Luis Márquez) Abierto desde el listado de Contratos, el detalle trae abajo a la izquierda las flechas
+  // para pasar al crédito anterior o al siguiente sin cerrar la ventana (modules/contratos.js).
+  if(typeof detNavPintar==='function') detNavPintar(id);
   $('ov').style.display='flex';
 }
 
