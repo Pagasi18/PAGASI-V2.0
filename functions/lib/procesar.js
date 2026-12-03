@@ -211,7 +211,8 @@ async function procesarMensaje(deps, m) {
     // Solo entra a la lista de Cobranza lo que puede ser un pago (Adam, 3-dic-2026: la lista se llenó de cédulas y
     // recaudos). Una foto que la lectura dice que NO es un comprobante se queda en el chat, donde el equipo ya la ve.
     // Si la lectura falló (leido nulo) sí entra: mejor revisarla que perder un pago.
-    if (u.clienteId && medio && !(leido && !leido.esComprobante)) {
+    // Y solo una foto o un PDF pueden ser un comprobante: un Excel, un Word o cualquier otro archivo no entra.
+    if (u.clienteId && medio && /^(image\/|application\/pdf)/i.test(String(medio.mime || '')) && !(leido && !leido.esComprobante)) {
       // El mismo recibo mandado dos veces no debe registrarse dos veces: se marca para el equipo
       const refLeida = leido && leido.referencia;
       const repetido = !!refLeida && (await docs(db.collection('comprobantes').where('clienteId', '==', u.clienteId))).some(x => x.referencia === refLeida && x.estado !== 'rechazado');

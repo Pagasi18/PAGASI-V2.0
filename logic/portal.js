@@ -232,7 +232,13 @@ function portalComprobantesCard(){
     + '<tbody>' + rows + '</tbody></table></div>' : '<div style="font-size:12px;color:var(--ink3)">No hay comprobantes de pago por revisar.</div>')
     + aparte + '</div>';
 }
-function _portalNoEsRecibo(c){ return !!c && c.origen === 'whatsapp' && !!c.leido && !c.leido.esComprobante; }
+// …ni los archivos que no son foto ni PDF (un Excel, un Word): un comprobante de pago no viene así
+function _portalNoEsRecibo(c){
+  if(!c || c.origen !== 'whatsapp') return false;
+  if(c.leido && !c.leido.esComprobante) return true;
+  var ext = (/\.([a-z0-9]{1,5})$/i.exec(String(c.fotoPath || '')) || [])[1];
+  return !!ext && ['jpg','jpeg','png','webp','gif','heic','heif','pdf'].indexOf(ext.toLowerCase()) < 0;
+}
 // Quita de la lista, de una vez, las fotos de WhatsApp que no son comprobantes. Quedan como 'descartado' (no como
 // rechazado: el cliente no las ve en Mi cuenta como un pago rechazado) y la foto sigue en su chat.
 function portalDescartarDocs(){
