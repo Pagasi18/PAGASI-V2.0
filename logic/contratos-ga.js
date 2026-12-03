@@ -95,6 +95,14 @@ function _gaSelloNuevo(fecha){
   if(!_contratoGaLeToca({ fecha: f })) return null;
   return { contratoVersion: 'ga', contratoTexto: f >= _CONTRATO_GA_FISCAL_DESDE ? 'fiscal' : (f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo') };
 }
+// Y para un crédito que ya existe y no tiene sello (una solicitud que se aprueba): se le graba lo que YA imprimía,
+// ni más ni menos. Si nació sin sello (antes de este cambio, o desde una pestaña sin recargar) no pasa a la
+// revisión fiscal por aprobarse: se queda con el contrato que se le venía mostrando.
+function _gaSelloDe(c){
+  if(!c || !_contratoGaLeToca(c)) return null;
+  if(_GA_TEXTOS.indexOf(String(c.contratoTexto || '').trim()) > -1) return null;
+  return { contratoVersion: 'ga', contratoTexto: _gaVarianteDe(c) };
+}
 // La cuenta de la «Revisión fiscal». La cuota ya la fijó el sistema (c.cuotaQ) y no se toca: de cada cuota,
 // una parte fija amortiza el principal al 12 % anual (sistema francés) y el resto es el Gasto Administrativo
 // con su IVA por dentro. Cada fila se redondea a centavos y los totales del contrato son la suma de las filas.
@@ -122,9 +130,10 @@ function _gaFiscalFinanzas(c){
   }
   var sg = tGasto;
   filas.forEach(function(f, j){ sg = (j === filas.length - 1) ? 0 : r2(sg - f.gasto); f.saldoGasto = sg; });
-  // Si la cuota no alcanza para el principal y su interés (o no hay cuota), las cifras no pueden cuadrar:
-  // el documento lo dice en rojo arriba, para que nadie lo firme así.
-  var descuadre = !(cuota > 0) || pago > cuota + 0.004 || Math.abs(tTotal - Math.round(cuota * n * 100) / 100) > 0.004;
+  // Si la cuota no alcanza para el principal y su interés (o no hay cuota), o si no queda principal que financiar
+  // (inicial ≥ precio, o un precio mal guardado), las cifras no pueden cuadrar: el documento lo dice en rojo
+  // arriba, para que nadie lo firme así. `descuadre` dice cuál de las dos cosas ('cuota' | 'principal' | '').
+  var descuadre = !(principal > 0) ? 'principal' : ((!(cuota > 0) || pago > r2(cuota) + 0.004) ? 'cuota' : '');
   return { precio:precio, inicial:inicial, principal:principal, saldoPrecio:principal, pago:pago, cuota:cuota, n:n,
            capital:tCap, intereses:tInt, gasto:tGasto, iva:tIva, MTA:tTotal, filas:filas, dias:n*15, descuadre:descuadre };
 }
@@ -670,18 +679,20 @@ function _gaProTitulo(letra, titulo){
   return '<div class="cp-anh"><span>ANEXO “'+letra+'”</span> <b class="g">—</b> <b>'+titulo+'</b></div>';
 }
 function _gaProCss(T, pagina, pieIzq, pieCentro){
-  var txt = function(x){ return String(x==null?'':x).replace(/[\\"\n\r<>]/g, ' '); };
+  var txt = function(x){ return String(x==null?'':x).replace(/[\\"<>\u0000-\u001f\u007f]/g, ' '); };
   var pie = 'font-family:Arial,Helvetica,sans-serif;font-size:6.6pt;color:#64748B';
   return '<style data-ctr-pie="1">'
     + '@page '+pagina+'{size:Letter;margin:12mm 14mm 16mm;'
     +   '@bottom-left{content:"'+txt(pieIzq)+'";'+pie+'}'
     +   '@bottom-center{content:"'+txt(pieCentro)+'";'+pie+'}'
     +   '@bottom-right{content:"Página " counter(page) " de " counter(pages);'+pie+'}}'
-    + '.ctr-pro{page:'+pagina+';font-family:'+T.f+';color:'+T.ink+';font-size:'+T.tam+';line-height:'+T.alto+';max-width:820px;margin:0 auto;padding:18px 26px;background:#fff}'
+    + '.ctr-pro{font-family:'+T.f+';color:'+T.ink+';font-size:'+T.tam+';line-height:'+T.alto+';max-width:820px;margin:0 auto;padding:18px 26px;background:#fff}'
     // Al imprimir: sin márgenes propios (los pone la hoja). Y como cada contrato tiene su «hoja con nombre», el
     // navegador ya salta de página al empezar y al terminar: los saltos y el renglón suelto que el sistema pone
-    // alrededor sobran, y dejarían una hoja en blanco.
-    + '@media print{.ctr-pro{padding:0;max-width:none}.ctr-pro~br{display:none}.ctr-pro+div[style*="break-before"]{display:none}div[style*="break-before"]:has(+.ctr-pro){display:none}}'
+    // alrededor sobran, y dejarían una hoja en blanco. Solo donde el navegador tiene hojas con nombre (@supports):
+    // en uno que no las tenga, los saltos de siempre se quedan.
+    + '@media print{.ctr-pro{padding:0;max-width:none}}'
+    + '@supports (page:auto){@media print{.ctr-pro~br{display:none}.ctr-pro+div[style*="break-before"]{display:none}div[style*="break-before"]:has(+.ctr-pro){display:none}}}'
     + '.ctr-pro strong{color:'+T.str+'}'
     + '.ctr-pro .cp-aviso{border:1.5px solid #DC2626;background:#FEF2F2;color:#991B1B;font-weight:800;font-size:9.5px;border-radius:5px;padding:8px 12px;margin:0 0 10px;text-align:center}'
     + '.ctr-pro .cp-top{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:9px;border-bottom:2px solid '+T.navy+'}'
@@ -761,7 +772,7 @@ function _gaProDoc(D){
   var M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
   var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';
   var logo = _draLogo();
-  var pagina = 'ctr' + (String(c.id == null ? '' : c.id).replace(/[^A-Za-z0-9]/g, '') || 'x');
+  var pagina = 'ctr' + (String(c.id == null ? '' : c.id).replace(/[^A-Za-z0-9]/g, function(ch){ return '_' + ch.charCodeAt(0).toString(16); }) || 'x');
   var p = function(t){ return '<p class="cp-p">'+t+'</p>'; }, h = function(t){ return '<div class="cp-h">'+t+'</div>'; };
   var anexo = function(letra, titulo, html, entero, hojaNueva){
     return '<div class="cp-an'+(entero ? ' cp-entero' : '')+'"'+(hojaNueva ? ' style="page-break-before:always;break-before:page"' : '')+'>'+_gaProTitulo(letra, titulo)+html+'</div>';
@@ -831,8 +842,12 @@ function _gaProDoc(D){
     + '<div><div class="cp-k">Cuotas quincenales</div><div class="cp-v">'+D.nCuotas+' de '+D.cuota+'</div><div class="cp-s">Precio '+D.precio+' · Inicial '+D.inicial+'</div></div>'
     + '<div><div class="cp-k">Monto total adeudado</div><div class="cp-v">'+D.MTA+'</div><div class="cp-s">Principal US$ '+num(F.principal)+'</div></div>'
     + '</div>';
-  var aviso = F.descuadre ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: la cuota de este crédito (US$ '+num(F.cuota)+') no alcanza para el principal y su interés al 12 % (US$ '+num(F.pago)+' por cuota). Corrige el precio, la inicial o la cuota del crédito.</div>' : '';
-  return '<div class="ctr-pro cdoc">'
+  var aviso = F.descuadre === 'principal'
+    ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: con el precio (US$ '+num(F.precio)+') y la inicial (US$ '+num(F.inicial)+') de este crédito no queda saldo que financiar. Corrige el precio o la inicial del crédito.</div>'
+    : (F.descuadre ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: la cuota de este crédito (US$ '+num(F.cuota)+') no alcanza para el principal y su interés al 12 % (US$ '+num(F.pago)+' por cuota). Corrige el precio, la inicial o la cuota del crédito.</div>' : '');
+  // El nombre de la hoja va en el propio contrato (style="page:…"): en «Contratos del día» cada uno trae su
+  // <style>, y si el nombre fuera en una regla común ganaría el del último: todos saldrían con su pie y pegados.
+  return '<div class="ctr-pro cdoc" style="page:'+pagina+'">'
     + _gaProCss(T, pagina, emp.nom + ' · RIF ' + emp.rif, 'Contrato N° ' + c.id)
     + aviso
     + '<div class="cp-top">'+(logo ? '<img src="'+logo+'" alt="">' : '<div></div>')
@@ -848,8 +863,9 @@ function _gaProDoc(D){
     + anexo('C', 'CONSTANCIA DE RECEPCIÓN DEL VEHÍCULO', anexoC, true)
     + anexo('D', 'RECAUDOS Y DECLARACIÓN DE CONOCIMIENTO DEL CLIENTE', anexoD, true, true)
     // Si se imprimen varios contratos juntos («Contratos del día») el total de páginas sería el de todos: ahí el pie
-    // se queda con la empresa y el número de contrato, sin «Página X de Y».
-    + '<script>(function(){try{if(document.querySelectorAll(".ctr-pro").length<2)return;var s=document.querySelectorAll("style[data-ctr-pie]");for(var i=0;i<s.length;i++)s[i].textContent=s[i].textContent.replace(/@bottom-right\\{[^}]*\\}/g,"");}catch(e){}})();<\/script>'
+    // se queda con la empresa y el número de contrato, sin «Página X de Y». Se cuentan TODOS los contratos (.cdoc, los
+    // de siempre también) y se mira otra vez cuando el documento ya está completo y justo antes de imprimir.
+    + '<script>(function(){function f(){try{if(document.querySelectorAll(".cdoc").length<2)return;var s=document.querySelectorAll("style[data-ctr-pie]");for(var i=0;i<s.length;i++)s[i].textContent=s[i].textContent.replace(/@bottom-right\\{[^}]*\\}/g,"");}catch(e){}}f();setTimeout(f,0);if(window.addEventListener)window.addEventListener("beforeprint",f);})();<\/script>'
     + '</div>';
 }
 

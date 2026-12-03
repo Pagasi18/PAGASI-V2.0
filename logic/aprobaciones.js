@@ -172,10 +172,10 @@ function _aprAprobarConfirm(credId){
   // El rechazo anterior queda como historia, pero deja de mandar: si no, cualquier
   // restauracion futura devolvia el credito a la cola (revisado el 22-sep-2026)
   c.rechazadoEn = null; c.rechazadoPor = null;
-  // (2-dic-2026) El sello del contrato (logic/contratos-ga.js): si la solicitud no lo trae, se le pone el que
-  // corresponde a SU fecha —no a la de hoy—, para que aprobarla no le cambie el contrato que ya se le imprimía.
-  if(!c.contratoTexto && typeof _gaSelloNuevo === 'function'){
-    var _selloCtr = _gaSelloNuevo(c.fecha);
+  // (2-dic-2026) El sello del contrato (logic/contratos-ga.js): si la solicitud no lo trae, se le graba el del
+  // contrato que YA se le venía imprimiendo (por su fecha, nunca el de hoy): aprobarla no le cambia el contrato.
+  if(typeof _gaSelloDe === 'function'){
+    var _selloCtr = _gaSelloDe(c);
     if(_selloCtr) Object.assign(c, _selloCtr);
   }
   if(DB && DB.saveCred) DB.saveCred(c);
