@@ -5,10 +5,23 @@ service firebase.storage {
     // publico) podia leer y escribir TODO el Storage -- donde se guardan cedulas,
     // documentos de motos, etc. Ahora solo el staff real (sesion no anonima con
     // ficha en /usuarios) tiene acceso.
-    match /{allPaths=**} {
-      allow read, write: if request.auth != null
+    //
+    // 6-dic-2026: es la MISMA cuenta que esStaff() de firestore.rules. Antes aqui
+    // bastaba con tener ficha, y la tienen tambien el dueno de un concesionario
+    // aliado (rol 'Aliado') y el empleado suspendido: los dos podian leer, pisar y
+    // borrar todo el Storage aunque Firestore ya los dejaba fuera. Si cambia
+    // esStaff() alla, se cambia aqui.
+    function esStaff() {
+      return request.auth != null
         && request.auth.token.firebase.sign_in_provider != 'anonymous'
-        && firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid));
+        && firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('suspendido', false) != true
+        && firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('eliminado', false) != true
+        && firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('rol', '') != 'Aliado';
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if esStaff();
     }
 
     // Comprobantes de pago que sube el cliente desde el portal (micuenta.html).
@@ -22,8 +35,7 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*|application/pdf');
       allow read: if request.auth != null
         && (
-          ( request.auth.token.firebase.sign_in_provider != 'anonymous'
-            && firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid)) )
+          esStaff()
           || firestore.get(/databases/(default)/documents/sesiones_cliente/$(request.auth.uid)).data.clienteId == clienteId
         );
     }
