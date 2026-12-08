@@ -495,5 +495,32 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
   ok('...el reparto y el IVA se calculan igual que siempre: qbLineas no cambió (el Protect sigue con su IVA de 16%)', L[2].codigo==='16.0% S (16%)' && cerca(L[2].iva, 3.42) && D.controles.facturas.concat(D.controles.contado).some(c=>/IVA/.test(c.concepto)));
 }
 
+{
+  const vista = entorno();
+  const credito = {...M154, id:'CRED-700', cli:'<Cliente de prueba>'};
+  const pago = (id, fecha, monto, extra={}) => ({id, cred:credito.id, fecha, monto, estado:'confirmado', ...extra});
+  const datos = {creds:[credito], facturas:[], pagos:[
+    pago('previo','2026-09-30',20), pago('completa','2026-10-01',33),
+    pago('completa-2','2026-10-29',53), pago('suelto','2026-10-30',20),
+    pago('inicial','2026-10-01',750,{esInicial:true}), pago('borrado','2026-10-28',53,{eliminado:true}),
+    pago('pendiente','2026-10-29',53,{estado:'pendiente'}),
+  ]};
+  const antes = JSON.stringify(datos), quickbooks = vista.qbFacturas;
+  vm.runInContext(src('logic/imprenta-ensayo-18.js'), vista);
+  const ensayo = vista.EnsayoImprenta18.calcular(datos, '2026-12-08');
+  ok('ensayo 18: dos candidatas desde 585 y un abono aún en espera', ensayo.filas.length === 2 &&
+    ensayo.filas.map(f=>f.numero).join(',') === '585,586' && ensayo.pendientes === 1);
+  ok('ensayo 18: identifica el abono previo por su referencia y marca el cruce', ensayo.cruces === 1 &&
+    ensayo.abonosPrevios === 1 && ensayo.filas[0].previos[0].pagoId === 'previo');
+  ok('ensayo 18: piso de 45 días en Caracas y fecha original para cobros posteriores al piso', ensayo.fechaMinima === '2026-10-24' &&
+    ensayo.filas[0].fechaFiscal === '2026-10-24' && ensayo.filas[1].fechaFiscal === '2026-10-29');
+  ok('ensayo 18: la factura estimada excluye el capital', ensayo.filas[0].estimadoUSD > 0 &&
+    ensayo.filas[0].estimadoUSD < ensayo.filas[0].totalCobrado);
+  const html = vista.EnsayoImprenta18.renderizar(datos);
+  ok('ensayo 18: detalle marcado, texto escapado y sin botón de emisión', html.includes('Revisar talonario') &&
+    html.includes('&lt;Cliente de prueba&gt;') && !html.includes('<Cliente de prueba>') && !html.includes('Emitir'));
+  ok('ensayo 18: deja intactos los datos y la función de QuickBooks', JSON.stringify(datos) === antes && vista.qbFacturas === quickbooks);
+}
+
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas');
 if(fail) process.exitCode=1;
