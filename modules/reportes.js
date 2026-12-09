@@ -194,7 +194,7 @@ PG.reportes = function(){
     {k:'libroventas', lbl:'Libro de Ventas', sub:'IVA · facturas emitidas'},
     {k:'librocompras', lbl:'Libro de Compras', sub:'IVA · facturas de proveedores'},
     {k:'quickbooks', lbl:'Exportar a QuickBooks', sub:'Clientes · facturas · proveedores'},
-    {k:'imprentaensayo', lbl:'Imprenta · Ensayo', sub:'Octubre de 2026 · solo consulta'},
+    {k:'imprentaensayo', lbl:'Imprenta', sub:'Ensayo de octubre de 2026 · PAGASI 18'},
     {k:'contador', lbl:'📋 Contador', sub:'Reporte semanal · Tributario'},
     {k:'coromoto', lbl:'Coromoto', sub:'Libro contable · estados financieros'}
   ];
@@ -968,7 +968,7 @@ PG.reportes = function(){
 
   ${tab==='quickbooks' ? (typeof _renderQuickBooks==='function' ? _renderQuickBooks() : '') : ''}
 
-  ${tab==='imprentaensayo' ? EnsayoImprenta18.renderizar({creds:_SCREDS, pagos:_SPAGOS, facturas:S.facturas || []}) : ''}
+  ${tab==='imprentaensayo' ? EnsayoImprenta18.renderizar({creds:_SCREDS, pagos:_SPAGOS, facturas:S.facturas || [], clientes:S.clientes || []}) : ''}
 
   ${tab==='contador' ? _renderTabContador({
     pagosConf, credsActivos, credsMora, credsComp,

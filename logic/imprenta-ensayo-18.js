@@ -145,6 +145,7 @@ var EnsayoImprenta18 = (function(){
   function calcular(datos, hoy){
     var ctx = { pagos: datos.pagos || [], nros: {} }, creditos = new Map(), facturas = Object.create(null);
     var involucrados = new Set(), venc = Object.create(null), filas = [], sinCredito = 0, pendientes = 0;
+    var cruces = 0, abonosPrevios = 0, soloCapitalTrasCorte = 0;
     (datos.creds || []).forEach(c => { if(c) creditos.set(String(c.id), c); });
     (datos.facturas || []).forEach(f => { if(f && f.pagoId && !f.anulada) facturas[f.pagoId] = f; });
     ctx.pagos.forEach(p => {
@@ -155,15 +156,25 @@ var EnsayoImprenta18 = (function(){
     });
     involucrados.forEach(id => {
       var c = creditos.get(id), r = _qbCreditoPorCuota(ctx, c, venc, facturas);
+      var cobrosPorId = new Map(r.cobros.map(p => [p.pagoId, p]));
       pendientes += r.pendientes.filter(d => d.fecha.slice(0, 7) === MES).length;
       r.facturas.forEach(d => {
         if(d.sinFactura || d.fecha.slice(0, 7) !== MES) return;
-        var abonos = d.abonos.length ? d.abonos : [{pagoId:d.pagoId, fecha:d.fecha, monto:d.cobrado}];
+        var originales = d.abonos.length ? d.abonos : [{pagoId:d.pagoId, fecha:d.fecha, monto:d.cobrado}];
+        var previos = originales.filter(a => a.fecha && a.fecha < CORTE);
+        var abonos = originales.filter(a => a.fecha.slice(0, 7) === MES);
+        // Los abonos de talonario siguen en el ledger y determinan qué cuota se completó.
+        // Solo los cobros de octubre entran en las líneas, el capital y el total de esta factura.
+        if(previos.length){
+          cruces++; abonosPrevios += previos.length;
+          d = _qbDocGrupo({nro:0, docs:abonos.map(a => cobrosPorId.get(a.pagoId))});
+          if(d.sinFactura){ soloCapitalTrasCorte++; return; }
+        }
         filas.push({
           cred: d.cred, cliente: c.cli || '', pagoId: d.pagoId, fecha: d.fecha,
           fechaFiscal: imprentaFechaEmision(d.fecha, hoy), totalCobrado: d.cobrado,
-          estimadoUSD: _qbIngresoDe(d.lineas), abonos: abonos,
-          previos: abonos.filter(a => a.fecha && a.fecha < CORTE)
+          estimadoUSD: _qbIngresoDe(d.lineas), abonos: abonos, previos: previos,
+          doc: d
         });
       });
     });
@@ -171,8 +182,7 @@ var EnsayoImprenta18 = (function(){
     filas.forEach((fila, i) => { fila.numero = PRIMERA + i; });
     return {
       filas: filas, fechaMinima: imprentaPrimeraFecha(hoy), pendientes: pendientes, sinCredito: sinCredito,
-      cruces: filas.filter(f => f.previos.length).length,
-      abonosPrevios: filas.reduce((total, f) => total + f.previos.length, 0)
+      cruces: cruces, abonosPrevios: abonosPrevios, soloCapitalTrasCorte: soloCapitalTrasCorte
     };
   }
 
@@ -188,20 +198,105 @@ var EnsayoImprenta18 = (function(){
   var tamPagina = 30;
   var dinero = new Intl.NumberFormat('es-VE', { minimumFractionDigits:2, maximumFractionDigits:2 });
   var resultado = null, soloCruces = false, pagina = 0;
+  var fuente = null, enviandoDemo = false;
+  var servidor18 = 'https://pagasi18-imprenta.pagasi-bot.workers.dev/imprenta';
+
+  function salida(mensaje){
+    var el = document.getElementById('imp18-salida');
+    if(el) el.textContent = mensaje;
+  }
+
+  async function llamar(accion, datos, produccion){
+    var u = typeof firebase !== 'undefined' && firebase.auth().currentUser;
+    if(!u || !isAdminUser()) throw new Error('Se requiere un administrador activo de PAGASI 18.');
+    var r = await fetch(servidor18, {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + await u.getIdToken()},
+      body:JSON.stringify({accion:accion, ambiente:produccion ? 'produccion' : 'demo', datos:datos || {}})
+    });
+    var x = await r.json();
+    if(!r.ok || !x.ok) throw new Error(x.error || 'No se pudo completar la operación.');
+    return x.respuesta || {};
+  }
+
+  async function conexion(){
+    try{
+      salida('Consultando la conexión de producción. No se envían facturas.');
+      var r = await llamar('probarProduccion',{},true);
+      salida('Conexión de producción consultada. Código de numeraciones: ' + (r.numeraciones || {}).codigo +
+        ' · Código de última factura: ' + (r.ultimaFactura || {}).codigo + '. No se envió nada.');
+    }catch(e){ salida(e.message); }
+  }
+
+  function facturaDemo(numero, hoy){
+    var id = 'DEMO18' + numero;
+    return ModeloFiscalImprenta18.documento({
+      d:{numero:String(numero).padStart(10,'0'), pagoId:id, cred:'PRUEBA', fecha:hoy,
+        lineas:[{k:'servicios', desc:'SERVICIO FICTICIO · SIN VALOR FISCAL', monto:1, iva:0}]},
+      pago:{metodo:'Efectivo', fecha:hoy},
+      ficha:{nombre:'CLIENTE FICTICIO', cedula:'V12345678', email:'pruebas@example.invalid'},
+      tasa:100, esBs:false, fechaEmision:hoy
+    });
+  }
+
+  async function demo(){
+    if(enviandoDemo) return;
+    var n = String((document.getElementById('imp18-demo-nro') || {}).value || '').trim();
+    if(!/^\d{1,10}$/.test(n) || Number(n) < 1){ salida('Indica un número habilitado para el ambiente DEMO.'); return; }
+    if(!confirm('Se enviará una factura ficticia al ambiente DEMO de PAGASI 18. No tiene valor fiscal. ¿Continuar?')) return;
+    enviandoDemo = true;
+    try{
+      salida('Enviando factura ficticia a DEMO…');
+      var f = facturaDemo(n, hoyCaracas());
+      if(!f.documento || f.avisos.length) throw new Error(f.avisos.join(' · '));
+      var r = await llamar('emitir',{documento:f.documento},false);
+      salida('Respuesta de DEMO: ' + (r.codigo || 'sin código') + ' · ' + (r.mensaje || r.descripcion || 'Consulta con la imprenta.'));
+    }catch(e){ salida(e.message); } finally{ enviandoDemo = false; }
+  }
+
+  async function previsualizar(numero){
+    var f = resultado && resultado.filas.find(x => x.numero === numero);
+    if(!f || !fuente) return;
+    var datos = fuente;
+    try{
+      var p = datos.pagos.find(p => p.id === f.pagoId), c = datos.creds.find(c => c.id === f.cred);
+      if(!p || !c) throw new Error('No se pudo resolver el cobro o su crédito.');
+      salida('Calculando factura simulada ' + numero + '…');
+      var panel = document.getElementById('imp18-salida');
+      if(panel) panel.scrollIntoView({block:'nearest'});
+      var modelo = ModeloFiscalImprenta18, cuentas = typeof _cuentasBanc === 'undefined' ? [] : _cuentasBanc;
+      var esBs = modelo.esBs(p, cuentas);
+      var ficha = _qbClienteDe(c, _qbIndiceClientes(datos.clientes || [])).ficha;
+      var mapa = await _tasasCargar(f.fecha);
+      var t = modelo.tasaCobro(p, mapa, hoyCaracas(), esBs);
+      if(!t) throw new Error('No hay tasa BCV para el cobro.');
+      var r = modelo.documento({d:Object.assign({}, f.doc,{numero:String(numero).padStart(10,'0'),sinNumero:false}),
+        ficha:ficha, nombreCredito:c.cli, pago:p, tasa:t.tasa, esBs:esBs, fechaEmision:f.fechaFiscal, correoRespaldo:'pagos@pagasi.io'});
+      var s = r.resumen;
+      var avisos = r.avisos.slice();
+      if(t.aproximada) avisos.push('Tasa aproximada · requiere revisión');
+      if(f.abonos.some(a => {
+        var abono = datos.pagos.find(p => p.id === a.pagoId);
+        return abono && (abono.fecha !== p.fecha || modelo.esBs(abono,cuentas) !== esBs);
+      })) avisos.push('Varios días o monedas · revisar la tasa del grupo');
+      salida('Factura simulada ' + numero + (s ? ' · Base exenta Bs ' + dinero.format(s.exentoBs) +
+        ' · Base gravada Bs ' + dinero.format(s.gravadoBs) + ' · IVA Bs ' + dinero.format(s.ivaBs) +
+        ' · Total Bs ' + dinero.format(s.bs) + ' · Tasa ' + s.tasa : '') + (avisos.length ? ' · ' + avisos.join(' · ') : ''));
+    }catch(e){ salida(e.message); }
+  }
 
   function tabla(){
     var filas = soloCruces ? resultado.filas.filter(f => f.previos.length) : resultado.filas;
     var paginas = Math.max(1, Math.ceil(filas.length / tamPagina));
     pagina = Math.max(0, Math.min(pagina, paginas - 1));
     var filasHtml = filas.slice(pagina * tamPagina, (pagina + 1) * tamPagina).map(f => {
-      var detalle = f.abonos.map(a => '<li>' + esc(_qbDMY(a.fecha)) + ' · ' + esc(a.pagoId) + ' · USD ' +
-        dinero.format(a.monto) + (a.fecha < CORTE ? ' · anterior al corte' : '') + '</li>').join('');
+      var detalle = f.abonos.concat(f.previos).map(a => '<li>' + esc(_qbDMY(a.fecha)) + ' · ' + esc(a.pagoId) + ' · USD ' +
+        dinero.format(a.monto) + (a.fecha < CORTE ? ' · talonario (excluido)' : ' · incluido en octubre') + '</li>').join('');
       return '<tr><td>' + f.numero + '</td><td>' + esc(f.cred) + '</td><td>' + esc(f.cliente) +
         '</td><td>' + esc(_qbDMY(f.fecha)) + '</td><td>' + esc(_qbDMY(f.fechaFiscal)) +
         '</td><td>USD ' + dinero.format(f.totalCobrado) + '</td><td>USD ' + dinero.format(f.estimadoUSD) +
-        '</td><td>' + (f.previos.length ? '<span class="bdg b-a">Revisar talonario</span>' : 'Candidata') +
-        '</td><td><details><summary>' + f.abonos.length + ' cobro(s)</summary><ul style="margin:6px 0 6px 16px">' +
-        detalle + '</ul></details></td></tr>';
+        '</td><td>' + (f.previos.length ? '<span class="bdg b-b">Talonario excluido</span>' : 'Candidata') +
+        '</td><td><details><summary>' + f.abonos.length + ' cobro(s) incluido(s)</summary><ul style="margin:6px 0 6px 16px">' +
+        detalle + '</ul></details><button class="btn btn-sm" onclick="EnsayoImprenta18.previsualizar(' + f.numero + ')">Ver factura simulada</button></td></tr>';
     }).join('');
     return '<div style="overflow-x:auto"><table><thead><tr><th>N.º simulado</th><th>Crédito</th><th>Cliente</th>' +
       '<th>Último cobro</th><th>Fecha fiscal simulada</th><th>Cobrado</th><th>Factura estimada*</th><th>Estado</th><th>Detalle</th>' +
@@ -221,21 +316,32 @@ var EnsayoImprenta18 = (function(){
     if(typeof CreditoLedger === 'undefined') return '<div class="card">El motor del ensayo no terminó de cargar. Recarga la página.</div>';
     var hoy = hoyCaracas();
     resultado = calcular(datos, hoy);
+    fuente = datos;
     pagina = 0;
     soloCruces = false;
-    return '<section class="card"><h3>Imprenta · Ensayo de facturación · PAGASI 18</h3>' +
+    var admin = typeof isAdminUser === 'function' && isAdminUser();
+    return '<section class="card" data-noi18n><h3>Imprenta · PAGASI 18</h3>' +
+      '<p>Producción: solo consulta. El envío de facturas fiscales está bloqueado.</p>' +
+      (admin ? '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">' +
+        '<button class="btn btn-sm" onclick="EnsayoImprenta18.conexion()">Consultar conexión de producción</button>' +
+        '<label>N.º autorizado en DEMO <input class="fi" id="imp18-demo-nro" inputmode="numeric" maxlength="10"></label>' +
+        '<button class="btn btn-sm" onclick="EnsayoImprenta18.demo()">Enviar factura ficticia a DEMO</button></div>' : '') +
+      '<p id="imp18-salida" role="status"></p><h4>Ensayo de facturación</h4>' +
       '<p>Octubre de 2026 · Solo consulta · Arranque propuesto en la factura 585.</p>' +
       '<p>Si la emisión fuera el ' + esc(_qbDMY(hoy)) + ', la fecha más antigua del ensayo sería el ' +
       esc(_qbDMY(resultado.fechaMinima)) + '. La fecha original del cobro se conserva en el detalle.</p>' +
-      '<p><strong>' + resultado.filas.length + ' candidatas</strong> · ' + resultado.cruces + ' grupos por cruzar con el talonario (' +
+      '<p><strong>' + resultado.filas.length + ' candidatas</strong> · Talonario excluido de ' + resultado.cruces + ' grupos (' +
       resultado.abonosPrevios + ' abonos anteriores a octubre) · ' + resultado.pendientes +
       ' abonos en espera de completar cuota · ' + resultado.sinCredito + ' cobros sin crédito en la vista.</p>' +
+      '<p>Importe estimado a facturar: <strong>USD ' + dinero.format(_qbR2(resultado.filas.reduce((s,f) => s + f.estimadoUSD, 0))) + '</strong></p>' +
+      (resultado.soloCapitalTrasCorte ? '<p>' + resultado.soloCapitalTrasCorte + ' grupos quedan solo con capital y no generan factura tras excluir el talonario.</p>' : '') +
       '<p>* Estimación de ingreso e IVA en USD, sin capital ni IGTF. No es un documento fiscal. La numeración es de la vista, puede cambiar y no reserva números de factura ni de control.</p>' +
-      '<label style="display:block;margin:12px 0"><input type="checkbox" onchange="EnsayoImprenta18.filtrar(this.checked)"> Mostrar solo grupos por cruzar con el talonario</label>' +
+      '<label style="display:block;margin:12px 0"><input type="checkbox" onchange="EnsayoImprenta18.filtrar(this.checked)"> Mostrar solo grupos con talonario excluido</label>' +
       '<div id="ensayo-imprenta-18-tabla">' + tabla() + '</div></section>';
   }
 
-  return { calcular:calcular, renderizar:renderizar,
+  return { calcular:calcular, renderizar:renderizar, previsualizar:previsualizar,
+    conexion:conexion, demo:demo, facturaDemo:facturaDemo,
     filtrar:function(v){ soloCruces = v; pagina = 0; pintarTabla(); },
     paso:function(n){ pagina += n; pintarTabla(); } };
 })();

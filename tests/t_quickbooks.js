@@ -506,18 +506,26 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
     pago('pendiente','2026-10-29',53,{estado:'pendiente'}),
   ]};
   const antes = JSON.stringify(datos), quickbooks = vista.qbFacturas;
+  vm.runInContext(src('logic/imprenta-modelo-18.js'), vista);
   vm.runInContext(src('logic/imprenta-ensayo-18.js'), vista);
   const ensayo = vista.EnsayoImprenta18.calcular(datos, '2026-12-08');
   ok('ensayo 18: dos candidatas desde 585 y un abono aún en espera', ensayo.filas.length === 2 &&
     ensayo.filas.map(f=>f.numero).join(',') === '585,586' && ensayo.pendientes === 1);
-  ok('ensayo 18: identifica el abono previo por su referencia y marca el cruce', ensayo.cruces === 1 &&
-    ensayo.abonosPrevios === 1 && ensayo.filas[0].previos[0].pagoId === 'previo');
+  ok('ensayo 18: separa el abono previo y solo suma lo cobrado en octubre', ensayo.cruces === 1 &&
+    ensayo.abonosPrevios === 1 && ensayo.filas[0].previos[0].pagoId === 'previo' && ensayo.filas[0].totalCobrado === 33 &&
+    ensayo.filas[0].abonos.map(p=>p.pagoId).join() === 'completa' && ensayo.filas[0].doc.pagoIds.join() === 'completa');
   ok('ensayo 18: piso de 45 días en Caracas y fecha original para cobros posteriores al piso', ensayo.fechaMinima === '2026-10-24' &&
     ensayo.filas[0].fechaFiscal === '2026-10-24' && ensayo.filas[1].fechaFiscal === '2026-10-29');
   ok('ensayo 18: la factura estimada excluye el capital', ensayo.filas[0].estimadoUSD > 0 &&
     ensayo.filas[0].estimadoUSD < ensayo.filas[0].totalCobrado);
+  const partesOct = vista.qbLineas(vista.qbPartirPago(credito, 33));
+  ok('ensayo 18: recomputa el importe e IVA solo con las líneas del abono de octubre', cerca(ensayo.filas[0].estimadoUSD,
+    partesOct.filter(l=>l.k!=='cartera'&&l.k!=='igtf').reduce((s,l)=>s+l.monto+l.iva,0)));
+  const demo = vista.EnsayoImprenta18.facturaDemo('1','2026-12-09');
+  ok('imprenta 18: DEMO arma un documento válido sin datos del ensayo ni del cliente real',
+    demo.avisos.length === 0 && demo.resumen.bs === 100 && demo.documento.DocumentoElectronico.Encabezado.Comprador.RazonSocial === 'CLIENTE FICTICIO');
   const html = vista.EnsayoImprenta18.renderizar(datos);
-  ok('ensayo 18: detalle marcado, texto escapado y sin botón de emisión', html.includes('Revisar talonario') &&
+  ok('ensayo 18: abono excluido visible, texto escapado y sin botón de emisión fiscal', html.includes('Talonario excluido') &&
     html.includes('&lt;Cliente de prueba&gt;') && !html.includes('<Cliente de prueba>') && !html.includes('Emitir'));
   ok('ensayo 18: deja intactos los datos y la función de QuickBooks', JSON.stringify(datos) === antes && vista.qbFacturas === quickbooks);
 }
