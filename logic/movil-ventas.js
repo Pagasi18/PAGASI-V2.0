@@ -35,12 +35,7 @@ function pgSalesHome(page){
     if(s.key==='creditos')button.appendChild(pgSalesElement('small','','en revisión'));
     button.addEventListener('click',function(){nav(s.key);});grid.appendChild(button);
   });
-  box.appendChild(grid);
-  if(old)old.replaceWith(box);
-  else{
-    var logo=page.querySelector('.pg-dashboard-navidad');
-    page.insertBefore(box,logo?logo.nextSibling:page.firstChild);
-  }
+  box.appendChild(grid);if(old)old.replaceWith(box);else page.insertBefore(box,page.firstChild);
 }
 function pgSalesDashboardLayout(page){
   if(S.page!=='dash')return;
@@ -51,7 +46,7 @@ function pgSalesDashboardLayout(page){
   }
   if(current)return;
   var details=pgSalesElement('details','pg-dashboard-more'),summary=pgSalesElement('summary','','Mi actividad y estadísticas'),body=pgSalesElement('div','pg-dashboard-content');
-  Array.prototype.slice.call(page.children).forEach(function(child){if(!child.classList.contains('pg-mobile-quickstart')&&!child.classList.contains('pg-dashboard-navidad'))body.appendChild(child);});
+  Array.prototype.slice.call(page.children).forEach(function(child){if(!child.classList.contains('pg-mobile-quickstart'))body.appendChild(child);});
   details.appendChild(summary);details.appendChild(body);page.appendChild(details);
   details.addEventListener('toggle',function(){if(details.open)window.dispatchEvent(new Event('resize'));});
 }
