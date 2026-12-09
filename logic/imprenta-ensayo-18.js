@@ -198,7 +198,7 @@ var EnsayoImprenta18 = (function(){
   var tamPagina = 30;
   var dinero = new Intl.NumberFormat('es-VE', { minimumFractionDigits:2, maximumFractionDigits:2 });
   var resultado = null, soloCruces = false, pagina = 0;
-  var fuente = null, enviandoDemo = false;
+  var fuente = null, corriendoEnsayo = false, urlPdf = '';
   var servidor18 = 'https://pagasi18-imprenta.pagasi-bot.workers.dev/imprenta';
 
   function salida(mensaje){
@@ -206,12 +206,13 @@ var EnsayoImprenta18 = (function(){
     if(el) el.textContent = mensaje;
   }
 
-  async function llamar(accion, datos, produccion){
+  async function llamar(accion, datos){
+    if(!['probarProduccion','estado','pdf'].includes(accion)) throw new Error('La emisión no está habilitada.');
     var u = typeof firebase !== 'undefined' && firebase.auth().currentUser;
     if(!u || !isAdminUser()) throw new Error('Se requiere un administrador activo de PAGASI 18.');
     var r = await fetch(servidor18, {
       method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + await u.getIdToken()},
-      body:JSON.stringify({accion:accion, ambiente:produccion ? 'produccion' : 'demo', datos:datos || {}})
+      body:JSON.stringify({accion:accion, ambiente:'produccion', datos:datos || {}})
     });
     var x = await r.json();
     if(!r.ok || !x.ok) throw new Error(x.error || 'No se pudo completar la operación.');
@@ -221,64 +222,157 @@ var EnsayoImprenta18 = (function(){
   async function conexion(){
     try{
       salida('Consultando la conexión de producción. No se envían facturas.');
-      var r = await llamar('probarProduccion',{},true);
+      var r = await llamar('probarProduccion',{});
       salida('Conexión de producción consultada. Código de numeraciones: ' + (r.numeraciones || {}).codigo +
         ' · Código de última factura: ' + (r.ultimaFactura || {}).codigo + '. No se envió nada.');
     }catch(e){ salida(e.message); }
   }
 
-  function facturaDemo(numero, hoy){
-    var id = 'DEMO18' + numero;
-    return ModeloFiscalImprenta18.documento({
-      d:{numero:String(numero).padStart(10,'0'), pagoId:id, cred:'PRUEBA', fecha:hoy,
-        lineas:[{k:'servicios', desc:'SERVICIO FICTICIO · SIN VALOR FISCAL', monto:1, iva:0}]},
-      pago:{metodo:'Efectivo', fecha:hoy},
-      ficha:{nombre:'CLIENTE FICTICIO', cedula:'V12345678', email:'pruebas@example.invalid'},
-      tasa:100, esBs:false, fechaEmision:hoy
-    });
+  function buscar(q, filas){
+    q = String(q || '').trim();
+    if(!q) return null;
+    return /^\d{1,10}$/.test(q)
+      ? filas.find(f => f.numero === Number(q)) || null
+      : filas.find(f => f.abonos.some(a => String(a.pagoId).toUpperCase() === q.toUpperCase())) || null;
   }
 
-  async function demo(){
-    if(enviandoDemo) return;
-    var n = String((document.getElementById('imp18-demo-nro') || {}).value || '').trim();
-    if(!/^\d{1,10}$/.test(n) || Number(n) < 1){ salida('Indica un número habilitado para el ambiente DEMO.'); return; }
-    if(!confirm('Se enviará una factura ficticia al ambiente DEMO de PAGASI 18. No tiene valor fiscal. ¿Continuar?')) return;
-    enviandoDemo = true;
+  function textoControl(){
+    return ((document.getElementById('imp18-nro') || {}).value || '').trim();
+  }
+
+  function contextoVista(datos){
+    return {pagos:new Map(datos.pagos.map(p => [String(p.id),p])),
+      creds:new Map(datos.creds.map(c => [String(c.id),c])),
+      clientes:_qbIndiceClientes(datos.clientes || []),
+      cuentas:typeof _cuentasBanc === 'undefined' ? [] : _cuentasBanc,
+      correo:((document.getElementById('imp18-correo') || {}).value || 'pagos@pagasi.io').trim()};
+  }
+
+  function armarVista(f, ctx, mapa, hoy){
+    var p = ctx.pagos.get(String(f.pagoId)), c = ctx.creds.get(String(f.cred));
+    if(!p || !c) throw new Error('No se pudo resolver el cobro o su crédito.');
+    var modelo = ModeloFiscalImprenta18, esBs = modelo.esBs(p, ctx.cuentas);
+    var ficha = _qbClienteDe(c, ctx.clientes).ficha;
+    var t = modelo.tasaCobro(p, mapa, hoy, esBs);
+    if(!t) throw new Error('No hay tasa BCV para el cobro.');
+    var r = modelo.documento({d:Object.assign({}, f.doc,{numero:String(f.numero).padStart(10,'0'),sinNumero:false}),
+      ficha:ficha, nombreCredito:c.cli, pago:p, tasa:t.tasa, esBs:esBs, fechaEmision:f.fechaFiscal, correoRespaldo:ctx.correo});
+    if(t.aproximada) r.avisos.push('Tasa aproximada · requiere revisión');
+    if(f.abonos.some(a => {
+      var abono = ctx.pagos.get(String(a.pagoId));
+      return abono && (abono.fecha !== p.fecha || modelo.esBs(abono,ctx.cuentas) !== esBs);
+    })) r.avisos.push('Varios días o monedas · revisar la tasa del grupo');
+    return r;
+  }
+
+  function base64Pdf(o, profundidad){
+    if(typeof o === 'string') return /^JVBER/.test(o) && o.length < 24000000 ? o : '';
+    if(!o || typeof o !== 'object' || profundidad > 4) return '';
+    for(var k of Object.keys(o)){
+      var b64 = base64Pdf(o[k], profundidad + 1);
+      if(b64) return b64;
+    }
+    return '';
+  }
+
+  async function consultaDocumento(accion){
+    var n = textoControl();
+    if(!/^\d{1,10}$/.test(n) || Number(n) < 1){ salida('Escribe el número fiscal de una factura ya emitida. El ID del cobro solo sirve para ver el ensayo.'); return; }
+    n = n.padStart(10,'0');
     try{
-      salida('Enviando factura ficticia a DEMO…');
-      var f = facturaDemo(n, hoyCaracas());
-      if(!f.documento || f.avisos.length) throw new Error(f.avisos.join(' · '));
-      var r = await llamar('emitir',{documento:f.documento},false);
-      salida('Respuesta de DEMO: ' + (r.codigo || 'sin código') + ' · ' + (r.mensaje || r.descripcion || 'Consulta con la imprenta.'));
-    }catch(e){ salida(e.message); } finally{ enviandoDemo = false; }
+      salida(accion === 'pdf' ? 'Buscando PDF oficial…' : 'Consultando estado en producción…');
+      var r = await llamar(accion,{numeroDocumento:n, serie:'', tipoDocumento:'01'});
+      if(accion === 'estado'){
+        var control = (r.resultado || {}).numeroControl || r.numeroControl;
+        salida('Factura ' + n + ' · ' + (r.mensaje || r.descripcion || ('Código ' + (r.codigo || 'sin respuesta'))) + (control ? ' · Control ' + control : ''));
+        return;
+      }
+      var b64 = base64Pdf(r,0);
+      if(!b64){ salida('La imprenta no devolvió un PDF oficial para la factura ' + n + '.'); return; }
+      if(urlPdf) URL.revokeObjectURL(urlPdf);
+      urlPdf = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], {type:'application/pdf'}));
+      var el = document.getElementById('imp18-salida');
+      if(!el) return;
+      salida('Factura oficial encontrada · ');
+      var a = document.createElement('a');
+      a.href = urlPdf; a.download = 'FACTURA-' + n + '.pdf'; a.textContent = 'Descargar PDF';
+      el.appendChild(a);
+    }catch(e){ salida(e.message); }
+  }
+
+  async function totales(){
+    if(!resultado || !fuente || corriendoEnsayo) return;
+    corriendoEnsayo = true;
+    try{
+      var hoy = hoyCaracas(), ctx = contextoVista(fuente), filas = resultado.filas;
+      var fechas = Array.from(new Set(filas.map(f => f.fecha)));
+      salida('Armando facturas en bolívares. No se envía nada…');
+      var mapa = {};
+      for(var i=0;i<fechas.length;i+=5){
+        var tasas = await Promise.all(fechas.slice(i,i+5).map(f => _tasasCargar(f)));
+        tasas.forEach(t => Object.assign(mapa,t));
+      }
+      var porMes = {}, sinTasa = 0, revisar = 0;
+      filas.forEach(f => {
+        var r;
+        try{ r = armarVista(f,ctx,mapa,hoy); } catch(e){ sinTasa++; return; }
+        if(!r.resumen){ sinTasa++; return; }
+        var s = r.resumen, mes = s.fechaEmision.slice(0,7);
+        if(r.avisos.length) revisar++;
+        var m = porMes[mes] || (porMes[mes] = {n:0, exento:0, gravado:0, iva:0, bs:0, usd:0});
+        m.n++; m.exento += s.exentoBs; m.gravado += s.gravadoBs; m.iva += s.ivaBs; m.bs += s.bs; m.usd += s.usd;
+      });
+      var el = document.getElementById('imp18-salida');
+      if(el) el.innerHTML = '<b>Ensayo: no se envió nada.</b> ' + revisar + ' para revisar · ' + sinTasa + ' sin total calculado. '
+        + '<div style="overflow:auto"><table><thead><tr><th>Mes de emisión</th><th>Facturas</th><th>Exento Bs</th><th>Base gravada Bs</th><th>IVA Bs</th><th>Total Bs</th><th>Total USD</th></tr></thead><tbody>'
+        + Object.keys(porMes).sort().map(k => {
+          var m = porMes[k]; return '<tr><td>' + esc(k) + '</td><td>' + m.n + '</td>'
+            + [m.exento,m.gravado,m.iva,m.bs,m.usd].map(v => '<td>' + dinero.format(v) + '</td>').join('') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }catch(e){ salida(e.message); } finally{ corriendoEnsayo = false; }
+  }
+
+  function minimizar(){
+    var cuerpo = document.getElementById('imp18-cuerpo'), boton = document.getElementById('imp18-min');
+    if(!cuerpo || !boton) return;
+    cuerpo.hidden = !cuerpo.hidden;
+    boton.textContent = (cuerpo.hidden ? '▸' : '▾') + ' Imprenta digital · The Factory HKA';
+    boton.setAttribute('aria-expanded', String(!cuerpo.hidden));
+  }
+
+  function caja(admin){
+    var bt = (cls, fn, txt) => '<button class="btn ' + cls + ' btn-sm" onclick="EnsayoImprenta18.' + fn + '()">' + txt + '</button>';
+    var bloqueado = txt => '<button class="btn btn-p btn-sm" disabled title="Emisión fiscal cerrada en PAGASI 18">' + txt + '</button>';
+    return '<div data-noi18n style="margin:0 0 12px;padding:11px 13px;border:1px solid var(--rim);border-radius:10px;background:var(--gs)">'
+      + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><a href="javascript:void(0)" id="imp18-min" aria-controls="imp18-cuerpo" aria-expanded="true" onclick="EnsayoImprenta18.minimizar()" style="font-size:12.5px;font-weight:700;color:inherit;text-decoration:none">▾ Imprenta digital · The Factory HKA</a>'
+      + '<span class="bdg b-a">PRODUCCIÓN · solo consulta</span></div><div id="imp18-cuerpo">'
+      + '<p style="font-size:11px;color:var(--ink3);margin:4px 0 8px">Los números desde la 585 son del ensayo. El envío fiscal está deshabilitado.</p>'
+      + '<div class="fgr" style="gap:8px;align-items:end;flex-wrap:wrap">'
+      + '<div class="fg" style="min-width:170px"><label for="imp18-nro">N° de factura o del cobro</label><input class="fi" id="imp18-nro" placeholder="0000000585"></div>'
+      + '<div class="fg" style="min-width:210px"><label for="imp18-correo">Correo para clientes sin correo</label><input class="fi" id="imp18-correo" type="email" value="pagos@pagasi.io"></div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
+      + (admin ? bt('btn-g','conexion','Probar conexión') : '')
+      + bt('btn-g','ver','Ver la factura') + bloqueado('Emitir esta factura') + bloqueado('Emitir pendientes en lote')
+      + bt('btn-g','totales','Ensayo: totales por mes')
+      + (admin ? bt('btn-g','estado','Consultar estado') + bt('btn-g','pdf','PDF') : '')
+      + '</div></div><div id="imp18-salida" role="status" style="margin-top:8px;font-size:11.5px;line-height:1.5"></div></div></div>';
   }
 
   async function previsualizar(numero){
-    var f = resultado && resultado.filas.find(x => x.numero === numero);
-    if(!f || !fuente) return;
+    if(!resultado || !fuente) return;
+    var f = buscar(numero == null ? textoControl() : numero, resultado.filas);
+    if(!f){ salida('Escribe un número simulado o un cobro de octubre que esté incluido en el ensayo.'); return; }
     var datos = fuente;
     try{
-      var p = datos.pagos.find(p => p.id === f.pagoId), c = datos.creds.find(c => c.id === f.cred);
-      if(!p || !c) throw new Error('No se pudo resolver el cobro o su crédito.');
-      salida('Calculando factura simulada ' + numero + '…');
-      var panel = document.getElementById('imp18-salida');
+      var entrada = document.getElementById('imp18-nro');
+      if(entrada && numero != null) entrada.value = String(f.numero).padStart(10,'0');
+      var panel = document.getElementById('imp18-salida'), cuerpo = document.getElementById('imp18-cuerpo');
+      if(cuerpo && cuerpo.hidden) minimizar();
+      salida('Calculando factura simulada ' + f.numero + '…');
       if(panel) panel.scrollIntoView({block:'nearest'});
-      var modelo = ModeloFiscalImprenta18, cuentas = typeof _cuentasBanc === 'undefined' ? [] : _cuentasBanc;
-      var esBs = modelo.esBs(p, cuentas);
-      var ficha = _qbClienteDe(c, _qbIndiceClientes(datos.clientes || [])).ficha;
-      var mapa = await _tasasCargar(f.fecha);
-      var t = modelo.tasaCobro(p, mapa, hoyCaracas(), esBs);
-      if(!t) throw new Error('No hay tasa BCV para el cobro.');
-      var r = modelo.documento({d:Object.assign({}, f.doc,{numero:String(numero).padStart(10,'0'),sinNumero:false}),
-        ficha:ficha, nombreCredito:c.cli, pago:p, tasa:t.tasa, esBs:esBs, fechaEmision:f.fechaFiscal, correoRespaldo:'pagos@pagasi.io'});
-      var s = r.resumen;
-      var avisos = r.avisos.slice();
-      if(t.aproximada) avisos.push('Tasa aproximada · requiere revisión');
-      if(f.abonos.some(a => {
-        var abono = datos.pagos.find(p => p.id === a.pagoId);
-        return abono && (abono.fecha !== p.fecha || modelo.esBs(abono,cuentas) !== esBs);
-      })) avisos.push('Varios días o monedas · revisar la tasa del grupo');
-      salida('Factura simulada ' + numero + (s ? ' · Base exenta Bs ' + dinero.format(s.exentoBs) +
+      var ctx = contextoVista(datos), mapa = await _tasasCargar(f.fecha);
+      var r = armarVista(f,ctx,mapa,hoyCaracas()), s = r.resumen, avisos = r.avisos;
+      salida('Factura simulada ' + f.numero + (s ? ' · Base exenta Bs ' + dinero.format(s.exentoBs) +
         ' · Base gravada Bs ' + dinero.format(s.gravadoBs) + ' · IVA Bs ' + dinero.format(s.ivaBs) +
         ' · Total Bs ' + dinero.format(s.bs) + ' · Tasa ' + s.tasa : '') + (avisos.length ? ' · ' + avisos.join(' · ') : ''));
     }catch(e){ salida(e.message); }
@@ -320,13 +414,10 @@ var EnsayoImprenta18 = (function(){
     pagina = 0;
     soloCruces = false;
     var admin = typeof isAdminUser === 'function' && isAdminUser();
-    return '<section class="card" data-noi18n><h3>Imprenta · PAGASI 18</h3>' +
-      '<p>Producción: solo consulta. El envío de facturas fiscales está bloqueado.</p>' +
-      (admin ? '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">' +
-        '<button class="btn btn-sm" onclick="EnsayoImprenta18.conexion()">Consultar conexión de producción</button>' +
-        '<label>N.º autorizado en DEMO <input class="fi" id="imp18-demo-nro" inputmode="numeric" maxlength="10"></label>' +
-        '<button class="btn btn-sm" onclick="EnsayoImprenta18.demo()">Enviar factura ficticia a DEMO</button></div>' : '') +
-      '<p id="imp18-salida" role="status"></p><h4>Ensayo de facturación</h4>' +
+    return '<section class="card" data-noi18n style="margin-bottom:14px"><div class="ch"><div><div class="ct">Imprenta</div>'
+      + '<div class="cs">Facturación fiscal · The Factory HKA</div></div>'
+      + '<label for="imp18-periodo">Mes de los cobros <input class="fi" id="imp18-periodo" type="month" value="' + MES + '" readonly></label></div>'
+      + caja(admin) + '<h4>Ensayo de facturación</h4>' +
       '<p>Octubre de 2026 · Solo consulta · Arranque propuesto en la factura 585.</p>' +
       '<p>Si la emisión fuera el ' + esc(_qbDMY(hoy)) + ', la fecha más antigua del ensayo sería el ' +
       esc(_qbDMY(resultado.fechaMinima)) + '. La fecha original del cobro se conserva en el detalle.</p>' +
@@ -341,7 +432,8 @@ var EnsayoImprenta18 = (function(){
   }
 
   return { calcular:calcular, renderizar:renderizar, previsualizar:previsualizar,
-    conexion:conexion, demo:demo, facturaDemo:facturaDemo,
+    buscar:buscar, conexion:conexion, totales:totales, minimizar:minimizar,
+    ver:() => previsualizar(), estado:() => consultaDocumento('estado'), pdf:() => consultaDocumento('pdf'),
     filtrar:function(v){ soloCruces = v; pagina = 0; pintarTabla(); },
     paso:function(n){ pagina += n; pintarTabla(); } };
 })();

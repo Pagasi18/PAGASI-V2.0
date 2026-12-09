@@ -521,12 +521,22 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
   const partesOct = vista.qbLineas(vista.qbPartirPago(credito, 33));
   ok('ensayo 18: recomputa el importe e IVA solo con las líneas del abono de octubre', cerca(ensayo.filas[0].estimadoUSD,
     partesOct.filter(l=>l.k!=='cartera'&&l.k!=='igtf').reduce((s,l)=>s+l.monto+l.iva,0)));
-  const demo = vista.EnsayoImprenta18.facturaDemo('1','2026-12-09');
-  ok('imprenta 18: DEMO arma un documento válido sin datos del ensayo ni del cliente real',
-    demo.avisos.length === 0 && demo.resumen.bs === 100 && demo.documento.DocumentoElectronico.Encabezado.Comprador.RazonSocial === 'CLIENTE FICTICIO');
+  const buscar = vista.EnsayoImprenta18.buscar;
+  ok('imprenta 18: el campo encuentra por número con ceros o por cobro incluido, no por un abono de talonario',
+    buscar('0000000585', ensayo.filas) === ensayo.filas[0] && buscar('COMPLETA', ensayo.filas) === ensayo.filas[0] &&
+    buscar('previo', ensayo.filas) === null);
+  vista.isAdminUser = () => true;
   const html = vista.EnsayoImprenta18.renderizar(datos);
-  ok('ensayo 18: abono excluido visible, texto escapado y sin botón de emisión fiscal', html.includes('Talonario excluido') &&
-    html.includes('&lt;Cliente de prueba&gt;') && !html.includes('<Cliente de prueba>') && !html.includes('Emitir'));
+  ok('ensayo 18: abono excluido visible, texto escapado y controles de emisión claramente bloqueados', html.includes('Talonario excluido') &&
+    html.includes('&lt;Cliente de prueba&gt;') && !html.includes('<Cliente de prueba>') && /disabled[^>]*>Emitir esta factura/.test(html) &&
+    /disabled[^>]*>Emitir pendientes en lote/.test(html));
+  ok('imprenta 18: controles de PAGASI 26 con un solo campo y sin número DEMO',
+    ['N° de factura o del cobro','Probar conexión','Ver la factura','Ensayo: totales por mes','Consultar estado','>PDF<'].every(s=>html.includes(s)) &&
+    !html.includes('autorizado en DEMO') && !html.includes('factura ficticia'));
+  vista.isAdminUser = () => false;
+  const lector = vista.EnsayoImprenta18.renderizar(datos);
+  ok('imprenta 18: quien no es administrador puede ver el ensayo pero no consultar al proveedor',
+    lector.includes('Ver la factura') && !lector.includes('Consultar estado') && !lector.includes('Probar conexión'));
   ok('ensayo 18: deja intactos los datos y la función de QuickBooks', JSON.stringify(datos) === antes && vista.qbFacturas === quickbooks);
 }
 
