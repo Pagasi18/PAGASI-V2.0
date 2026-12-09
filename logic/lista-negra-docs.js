@@ -10,7 +10,7 @@
 //
 // Cómo trabaja:
 //   1. La persona escoge los archivos. Las fotos se achican aquí mismo antes de salir.
-//   2. Van al servidor (POST /equipo, accion «leerDocumentos»), que se los pasa a Claude con las
+//   2. Van al servidor (POST /equipo, accion «leerDocumentos»), que se los pasa a OpenAI con las
 //      instrucciones de Luis. Lo que no se lee con claridad vuelve vacío: no se adivina nada.
 //   3. Aquí se muestran los datos en casillas para revisarlos contra el papel, se revisa en la lista negra
 //      al cliente y a las dos referencias, y con un botón pasan a «Nuevo cliente» (que es donde se guardan,
@@ -443,7 +443,7 @@ function _lndArchivosHtml(){
 function _lndSubirHtml(){
   var avisos = (_lnd.avisos || []).map(function(t){ return '<div>' + lndEsc(t) + '</div>'; }).join('');
   return '<div class="card" style="padding:14px">'
-    + '<div style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin-bottom:10px">Sube los papeles de <b>un</b> cliente: cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas, y la constancia de trabajo o la certificación de ingresos. En <b>PDF o fotos</b>. Se envían a Claude (la inteligencia artificial que ya usa Pagasi) solo para leerlos; el sistema llena los datos y revisa a todos en la lista negra. <b>Aquí no se guarda nada</b> hasta que tú lo pases a la ficha del cliente.</div>'
+    + '<div style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin-bottom:10px">Sube los papeles de <b>un</b> cliente: cédula, RIF, carta de residencia, las dos referencias personales con sus cédulas, y la constancia de trabajo o la certificación de ingresos. En <b>PDF o fotos</b>. Se envían a OpenAI (la inteligencia artificial que ya usa Pagasi) solo para leerlos; el sistema llena los datos y revisa a todos en la lista negra. <b>Aquí no se guarda nada</b> hasta que tú lo pases a la ficha del cliente.</div>'
     + (_lnd.leyendo ? '' : '<div ondragover="event.preventDefault()" ondrop="lndSoltar(event)" style="border:1.5px dashed var(--rim2);border-radius:12px;padding:18px 14px;text-align:center;background:var(--surf2)">'
       + '<label class="btn btn-p" style="cursor:pointer">Escoger archivos<input type="file" id="lnd-file" multiple accept="image/*,application/pdf,.pdf" onchange="lndElegir(this)" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden"></label>'
       + '<div style="font-size:11.5px;color:var(--ink3);margin-top:8px">o arrástralos hasta aquí · hasta ' + LND_MAX_ARCHIVOS + ' archivos · los de Word hay que guardarlos primero como PDF</div></div>')
@@ -476,7 +476,7 @@ function _lndResultadoHtml(){
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px">'
     + (lndPuedeCargar() ? '<button type="button" class="btn btn-p" onclick="lndPasar()">Pasar a Nuevo cliente</button>' : '<span style="font-size:12px;color:var(--ink3)">No tienes acceso a cargar clientes: quien lo cargue tiene que copiar estos datos.</span>')
     + '<span style="font-size:11.5px;color:var(--ink3)">Se abre la ficha con estos datos ya puestos; ahí completas lo que falta (teléfono, tipo de empleo…) y guardas.</span></div>'
-    + (admin && typeof _lnd.costo === 'number' ? '<div style="font-size:11px;color:var(--ink3);margin-top:10px">Esta lectura costó US$ ' + lndEsc(lndNum(_lnd.costo)) + ' en Claude.</div>' : '')
+    + (admin && typeof _lnd.costo === 'number' ? '<div style="font-size:11px;color:var(--ink3);margin-top:10px">Esta lectura costó US$ ' + lndEsc(lndNum(_lnd.costo)) + ' en OpenAI.</div>' : '')
     + '</div>';
 }
 function lndHtml(){

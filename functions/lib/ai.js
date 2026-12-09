@@ -1,49 +1,40 @@
-/* Módulo AI (21-nov-2026): la conversación con Claude. Adam: "un modelo como que se llame AI.. donde
+/* Módulo AI (21-nov-2026): la conversación con OpenAI. Adam: "un modelo como que se llame AI.. donde
    los administradores… podamos buscar… a qué hora es la que más se vende… qué concesionario vendió
    más hoy… qué vendedor tuvo más ventas… dale sin parar".
 
    Cómo trabaja una pregunta:
      1. El panel manda la pregunta (y las últimas de la conversación) con la sesión del usuario a
         POST /equipo { accion: 'preguntaAI' }. Solo administradores o quien tenga el permiso «ai».
-     2. Claude ve las consultas de functions/lib/ai-consultas.js como herramientas. Pide las que
+     2. OpenAI ve las consultas de functions/lib/ai-consultas.js como herramientas. Pide las que
         necesite (puede pedir varias, en varias vueltas); este servidor las corre sobre las dos bases
         y le devuelve los resultados. Los números salen de ahí, no de la AI.
-     3. Claude entrega la respuesta con la herramienta «responder» (el texto y, si ayuda, gráficos con
-        esos números). Va dentro de una herramienta a propósito: en Sonnet 5.5 y Opus 5.5 lo que se
-        escribe antes de una herramienta vuelve como «thinking» vacío y se perdería (revisión 21-nov).
+     3. OpenAI entrega la respuesta con la herramienta «responder» (el texto y, si ayuda, gráficos con
+        esos números).
    Solo lee. Lo que gasta queda en config/asistenteUso (dias.{fecha}.ai), como Paola y Patricia.     */
 'use strict';
 const consultas = require('./ai-consultas');
-const cerebro = require('./cerebro');
+const openai = require('./openai');
 
-const URL = 'https://api.anthropic.com/v1/messages';
-// La calidad se puede subir a Opus en config/asistente.calidad.ai = 'maxima' (si no, Sonnet)
-// tope = max_tokens: cuenta el razonamiento (thinking) Y la respuesta con su tabla y gráficos; con 4.000 se cortaba
 const CALIDADES = {
-  normal: { modelo: 'claude-sonnet-5-5', tope: 8000, extra: { output_config: { effort: 'medium' } } },
-  maxima: { modelo: 'claude-opus-5-5', tope: 12000, extra: {} }
+  normal: { modelo: openai.MODELOS.normal, tope: 8000, esfuerzo: 'medium' },
+  maxima: { modelo: openai.MODELOS.maxima, tope: 12000, esfuerzo: 'medium' }
 };
 const RONDAS = 8;                 // vueltas de consultas como mucho por pregunta
 const PLAZO_MS = 100 * 1000;      // toda la pregunta, desde que entra al servidor: la puerta pública corta a los 120 s
 const VUELTA_MIN_MS = 20 * 1000;  // con menos que esto ya no se empieza otra vuelta
-const LLAMADA_MS = 60 * 1000;     // una sola llamada a Claude, como mucho
+const LLAMADA_MS = 60 * 1000;     // una sola llamada a OpenAI, como mucho
 const MAX_PREGUNTA = 1000;
-// Lo que se aparta del tope diario mientras una pregunta está en curso: lo más que podría costar
-// (8 vueltas con toda la salida: Sonnet 8 × 8.000 × $10/M ≈ $0,64 + la entrada; Opus 8 × 12.000 × $20/M ≈ $1,92 + la entrada)
+// Límite por pregunta dentro del presupuesto diario, con margen para varias consultas.
 const RESERVA = { normal: 0.9, maxima: 2.4 };
 const reservaDe = calidad => RESERVA[calidad] || RESERVA.normal;
-// Lo más que puede costar UNA vuelta (toda la salida + la entrada, casi toda guardada): no se empieza una
-// vuelta que no quepa en lo apartado para la pregunta, ni se aparta menos que esto
 function costoVueltaDe(calidad) {
-  const q = CALIDADES[calidad] || CALIDADES.normal, p = cerebro.PRECIOS[q.modelo] || cerebro.PRECIOS['claude-sonnet-5-5'];
-  return Math.round((q.tope * p.salida + 30000 * p.leida + 6000 * p.entrada) / 1e6 * 1e4) / 1e4;
+  const q = CALIDADES[calidad] || CALIDADES.normal;
+  return openai.costoDe(q.modelo, 36000, q.tope);
 }
 const NOTA_CORTADA = '\n\n_(La respuesta se cortó por larga.)_';
-// Lo más que puede costar una llamada con ESTE cuerpo: toda la entrada al precio más caro (lo nuevo se escribe
-// en la caché) y toda la salida (3ª revisión 21-nov: la cuenta fija se quedaba corta con resultados grandes)
+const entradaEstimada = cuerpo => Math.ceil(Buffer.byteLength(JSON.stringify(cuerpo)) / 3);
 function costoMaxDe(cuerpo) {
-  const p = cerebro.PRECIOS[cuerpo.model] || cerebro.PRECIOS['claude-sonnet-5-5'], ent = Math.ceil(JSON.stringify(cuerpo).length / 3);
-  return (ent * Math.max(p.entrada, p.escrita5m) + (cuerpo.max_tokens || 0) * p.salida) / 1e6;
+  return openai.costoDe(cuerpo.model, entradaEstimada(cuerpo), cuerpo.max_output_tokens);
 }
 
 const SISTEMA = `Eres «AI», la analista de datos de PAGASI para los administradores de la empresa. Contestas preguntas sobre los números del negocio usando SOLO las consultas (herramientas) que tienes.
@@ -82,7 +73,7 @@ CÓMO RESPONDER
 - Si la respuesta es algo en el tiempo (días, semanas, meses, horas) o un ranking de 3 o más, agrega en «responder» UN gráfico (dos como mucho) con exactamente los números que ya obtuviste.
 - Si ves algo llamativo en los datos (una caída, un concesionario con mucha mora, un empate), menciónalo en una línea.`;
 
-// La conversación anterior (lo que manda el panel) como turnos de Claude: 'tu' = user, 'ai' = assistant
+// La conversación anterior (lo que manda el panel) como turnos de OpenAI: 'tu' = user, 'ai' = assistant
 function turnosPrevios(historial) {
   const t = [];
   (Array.isArray(historial) ? historial : []).slice(-12).forEach(m => {
@@ -95,7 +86,7 @@ function turnosPrevios(historial) {
   });
   while (t.length && t[0].role !== 'user') t.shift();
   if (t.length && t[t.length - 1].role === 'user') t.pop();            // la pregunta nueva va aparte
-  return t.map(x => ({ role: x.role, content: [{ type: 'text', text: x.content }] }));
+  return t;
 }
 function fechaHoyTxt(ahora) {
   const d = new Date(ahora.getTime() - 4 * 3600000);
@@ -103,44 +94,30 @@ function fechaHoyTxt(ahora) {
   let h = d.getUTCHours(); const m = d.getUTCMinutes(), pm = h >= 12; h = h % 12 || 12;
   return dias[d.getUTCDay()] + ' ' + d.getUTCDate() + ' de ' + meses[d.getUTCMonth()] + ' de ' + d.getUTCFullYear() + ' (' + d.toISOString().slice(0, 10) + '), ' + h + ':' + (m < 10 ? '0' : '') + m + (pm ? ' pm' : ' am') + ' en Venezuela';
 }
-// Lo que se manda a Claude en cada vuelta: el manual y las herramientas quedan guardados una hora
-// (se cobran al 10% en las preguntas siguientes) y la conversación de esta pregunta, 5 minutos.
-function cuerpoDe(q, mensajes) {
-  const msgs = mensajes.map(m => ({ role: m.role, content: Array.isArray(m.content) ? m.content.slice() : m.content }));
-  const ult = msgs[msgs.length - 1];
-  if (ult && Array.isArray(ult.content) && ult.content.length) { const b = Object.assign({}, ult.content[ult.content.length - 1], { cache_control: { type: 'ephemeral' } }); ult.content[ult.content.length - 1] = b; }
-  return Object.assign({ model: q.modelo, max_tokens: q.tope, system: [{ type: 'text', text: SISTEMA, cache_control: { type: 'ephemeral', ttl: '1h' } }], tools: consultas.HERRAMIENTAS, messages: msgs }, JSON.parse(JSON.stringify(q.extra)));
+// Las respuestas no se guardan en la API. Para la siguiente vuelta se conservan localmente
+// los elementos de la respuesta, incluido el razonamiento cifrado y los resultados de las consultas.
+const herramientas = consultas.HERRAMIENTAS.map(openai.herramienta);
+function cuerpoDe(q, input) {
+  return {
+    model: q.modelo, max_output_tokens: q.tope, reasoning: { effort: q.esfuerzo },
+    instructions: SISTEMA, tools: herramientas, input,
+    include: ['reasoning.encrypted_content']
+  };
 }
-async function llamar(f, apiKey, cuerpo, gasto, ms) {
-  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const reloj = ctl ? setTimeout(() => ctl.abort(), Math.max(1000, Math.min(LLAMADA_MS, ms || LLAMADA_MS))) : null;
+async function llamar(fetchImpl, apiKey, cuerpo, gasto, ms) {
   try {
-    const r = await f(URL, { method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), signal: ctl ? ctl.signal : undefined });
-    const j = await r.json().catch(() => ({}));
-    if (gasto && j && j.usage) cerebro.sumarUso(gasto, j.usage, cuerpo.model);
-    return { ok: r.ok, status: r.status, j };
+    return await openai.pedir(apiKey, cuerpo, { fetchImpl, gasto, ms: Math.min(LLAMADA_MS, ms) });
   } catch (e) {
-    const corte = !!(e && e.name === 'AbortError');
-    // Anthropic cobra lo que alcanzó a leer y escribir aunque se corte: se anota lo más que pudo costar
-    if (corte && gasto) {
-      gasto.llamadas++; gasto.cortadas = (gasto.cortadas || 0) + 1; gasto.cacheEscrita += Math.ceil(JSON.stringify(cuerpo).length / 3); gasto.salida += cuerpo.max_tokens || 0;
+    if (e.codigo === 'tiempo') {
+      // Una petición interrumpida puede haber consumido tokens.
+      gasto.entrada += entradaEstimada(cuerpo);
+      gasto.salida += cuerpo.max_output_tokens;
       gasto.costo += costoMaxDe(cuerpo);
     }
-    const err = new Error(corte ? 'Claude tardó demasiado' : 'No se pudo hablar con Claude: ' + String(e && e.message || e).slice(0, 120));
-    err.codigo = corte ? 'tiempo' : 'red';
-    throw err;
-  } finally { if (reloj) clearTimeout(reloj); }
+    throw e;
+  }
 }
-// Qué pasó con Claude, en una palabra que el panel sabe explicar
-function errorClaude(r) {
-  const msg = String((r.j && r.j.error && r.j.error.message) || ''), tipo = String((r.j && r.j.error && r.j.error.type) || '');
-  const e = new Error(msg || ('Claude respondió ' + r.status));
-  if (r.status === 401 || /x-api-key|authentication/i.test(msg + tipo)) e.codigo = 'clave';
-  else if (/credit balance|billing|purchase credits/i.test(msg)) e.codigo = 'saldo';
-  else if (r.status === 429 || r.status === 529 || /overloaded|rate_limit/i.test(tipo)) e.codigo = 'ocupado';
-  else e.codigo = 'claude';
-  return e;
-}
+const salidaDe = (id, output) => ({ type: 'function_call_output', call_id: id, output });
 
 // deps: { apiKey, fetchImpl, datos: async () => D, hoy, ahora (Date), calidad, reloj, plazo (hora límite en ms),
 //         presupuesto (lo apartado del tope diario para esta pregunta, en dólares), recorte ('topeDia'|'enCurso': por qué
@@ -150,34 +127,33 @@ async function preguntar(deps, entrada) {
   const pregunta = String((entrada && entrada.pregunta) == null ? '' : entrada.pregunta).replace(/[\u0000-\u0008\u000B-\u001F]/g, '').trim();
   if (!pregunta) { const e = new Error('Escribe una pregunta.'); e.codigo = 'entrada'; throw e; }
   if (pregunta.length > MAX_PREGUNTA) { const e = new Error('La pregunta es muy larga: máximo ' + MAX_PREGUNTA + ' letras.'); e.codigo = 'entrada'; throw e; }
-  if (!deps.apiKey || deps.apiKey === 'pendiente') { const e = new Error('Falta la clave de Claude'); e.codigo = 'clave'; throw e; }
+  if (!deps.apiKey || deps.apiKey === 'pendiente') { const e = new Error('Falta la clave de OpenAI'); e.codigo = 'clave'; throw e; }
   const reloj = deps.reloj || (() => Date.now()), t0 = reloj();
   const plazo = deps.plazo || (t0 + PLAZO_MS);                          // una sola hora límite para toda la pregunta
-  const q = JSON.parse(JSON.stringify(CALIDADES[deps.calidad] || CALIDADES.normal));   // copia: un reintento no cambia la de todos
+  const q = CALIDADES[deps.calidad] || CALIDADES.normal;
   const f = deps.fetchImpl || fetch;
-  const gasto = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
+  const gasto = openai.gastoNuevo();
   const costoVuelta = costoVueltaDe(deps.calidad);
   try { return await conversar(); }
   catch (e) { e.gasto = gasto; throw e; }               // lo gastado antes del error también se anota
   async function conversar() {
   const D = await deps.datos();
   const ctx = { D, hoy: deps.hoy, usadas: [], esAdmin: deps.esAdmin !== false };
-  const mensajes = turnosPrevios(entrada.historial).concat([{ role: 'user', content: [{ type: 'text', text: '[Hoy es ' + fechaHoyTxt(deps.ahora || new Date()) + '.]\n\n' + pregunta }] }]);
+  const mensajes = turnosPrevios(entrada.historial).concat([{ role: 'user', content: '[Hoy es ' + fechaHoyTxt(deps.ahora || new Date()) + '.]\n\n' + pregunta }]);
   const queda = () => plazo - reloj();
   const alcanza = () => deps.presupuesto == null || gasto.costo + costoVuelta <= deps.presupuesto;
   const textoDe = u => String(u && u.input && u.input.texto != null ? u.input.texto : '').trim();
   // Los resultados de las consultas de una vuelta («responder» se contesta con «msgResponder»)
   const resultados = (usos, msgResponder) => usos.map(u => {
-    if (u.name === 'responder') return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msgResponder };
-    let salida, error = false;
+    if (u.name === 'responder') return salidaDe(u.id, msgResponder);
+    if (!u.input) return salidaDe(u.id, JSON.stringify({ error: 'Los argumentos no son un objeto JSON válido. Pide la consulta otra vez.' }));
+    let salida;
     try { salida = consultas.ejecutar(u.name, u.input, ctx); }
-    catch (e) { error = true; salida = { error: e instanceof consultas.ErrorConsulta ? e.message : 'La consulta falló: ' + String(e && e.message || e).slice(0, 120) }; }
-    const b = { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(salida).slice(0, 30000) };
-    if (error) b.is_error = true;
-    return b;
+    catch (e) { salida = { error: e instanceof consultas.ErrorConsulta ? e.message : 'La consulta falló: ' + String(e && e.message || e).slice(0, 120) }; }
+    return salidaDe(u.id, JSON.stringify(salida).slice(0, 30000));
   });
   // Una respuesta ya escrita a la que se le pidió un arreglo (un gráfico malo, o se cortó por larga): si lo que
-  // sigue falla (tiempo, Claude ocupado, se niega…), sale esta en vez de un error (revisión 21-nov)
+  // sigue falla (tiempo, OpenAI ocupado, se niega…), sale esta en vez de un error (revisión 21-nov)
   let respaldo = null;
   let texto = '', graficos = [], rondas = 0, cortado = '';
   try {
@@ -185,32 +161,23 @@ async function preguntar(deps, entrada) {
       if (queda() < VUELTA_MIN_MS) { cortado = 'tiempo'; break; }
       const cuerpo = cuerpoDe(q, mensajes);
       if (deps.presupuesto != null && gasto.costo + costoMaxDe(cuerpo) > deps.presupuesto) { cortado = 'presupuesto'; break; }
-      let r = await llamar(f, deps.apiKey, cuerpo, gasto, queda() - 2000);
-      // Si esta versión de la API no acepta el esfuerzo, se va sin ese parámetro (como el cerebro de Paola)
-      if (!r.ok && r.status === 400 && cuerpo.output_config && /effort|output_config/i.test(String(r.j.error && r.j.error.message || ''))) {
-        delete cuerpo.output_config; q.extra = {};
-        if (queda() < VUELTA_MIN_MS) { cortado = 'tiempo'; break; }
-        r = await llamar(f, deps.apiKey, cuerpo, gasto, queda() - 2000);
-      }
-      if (!r.ok) throw errorClaude(r);
-      const j = r.j || {}, bloques = Array.isArray(j.content) ? j.content : [];
-      if (j.stop_reason === 'refusal') { if (!respaldo) texto = 'Esa pregunta no la puedo contestar.'; break; }
-      const usos = bloques.filter(b => b && b.type === 'tool_use');
+      const j = await llamar(f, deps.apiKey, cuerpo, gasto, queda() - 2000);
+      const { negada, cortada, items, usos, texto: textoSuelto } = openai.leer(j);
+      if (negada) { if (!respaldo) texto = 'Esa pregunta no la puedo contestar.'; break; }
       const fin = usos.find(u => u.name === 'responder');
       const otraVuelta = (veces) => queda() >= veces * VUELTA_MIN_MS && rondas + 1 < RONDAS && alcanza();
-      if (j.stop_reason === 'max_tokens') {
+      if (cortada) {
         // Se cortó escribiendo. Si fue dentro de las herramientas y queda con qué, se le pide más corta una vez;
         // lo que alcanzó a escribir queda de respaldo. Si no, vale lo que alcanzó.
         const t = textoDe(fin), v = fin ? consultas.validarGraficos(fin.input && fin.input.graficos) : { graficos: [] };
         if (usos.length && !respaldo && otraVuelta(2)) {
           if (t) respaldo = { texto: t + NOTA_CORTADA, graficos: v.graficos, completa: false };
-          mensajes.push({ role: 'assistant', content: bloques });
-          // nada de lo que se cortó se ejecuta (la consulta pudo quedar a medias): todo vuelve como error
-          mensajes.push({ role: 'user', content: usos.map(u => ({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: u.name === 'responder' ? 'Tu respuesta se cortó por larga. Vuelve a llamar a «responder» más corta: el texto en pocas líneas y como mucho un gráfico de hasta 31 puntos.' : 'Esta consulta se cortó al escribirla: pídela otra vez si la necesitas.' })) });
+          // No se ejecuta ni se reenvía una llamada que se cortó al escribir sus argumentos.
+          mensajes.push({ role: 'user', content: 'La respuesta se cortó por larga. Si aún necesitas una consulta, vuelve a pedirla. Llama a «responder» con un texto más corto y como mucho un gráfico de hasta 31 puntos.' });
           continue;
         }
         if (respaldo && respaldo.completa) break;      // la respuesta entera ya estaba escrita: sale esa, no la cortada
-        texto = t || bloques.filter(b => b && b.type === 'text').map(b => b.text).join('\n').trim();
+        texto = t || textoSuelto;
         graficos = v.graficos; cortado = 'largo'; break;
       }
       // La respuesta final: «responder» sola. Si un gráfico viene mal y queda con qué, se le pide UNA vez que lo arregle
@@ -219,8 +186,7 @@ async function preguntar(deps, entrada) {
         if (t && !v.errores.length) { texto = t; graficos = v.graficos; break; }
         if (!(t ? !respaldo && otraVuelta(2) : otraVuelta(1))) { if (t) { texto = t; graficos = v.graficos; } break; }   // sin el gráfico malo
         if (t) respaldo = { texto: t, graficos: v.graficos, completa: true };
-        mensajes.push({ role: 'assistant', content: bloques });
-        mensajes.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: fin.id, is_error: true, content: !t ? 'Falta el texto de la respuesta: vuelve a llamar a «responder» con el texto completo.' : 'Arregla esto y vuelve a llamar a «responder» con el texto completo: ' + v.errores.join(' · ') }] });
+        mensajes.push(...items, salidaDe(fin.id, !t ? 'Falta el texto de la respuesta: vuelve a llamar a «responder» con el texto completo.' : 'Arregla esto y vuelve a llamar a «responder» con el texto completo: ' + v.errores.join(' · ')));
         continue;
       }
       // El registro del equipo se lee solo la primera vez que la AI lo pide (y solo para administradores)
@@ -228,14 +194,13 @@ async function preguntar(deps, entrada) {
         try { ctx.D = Object.assign({}, ctx.D, { equipo: await deps.datosEquipo() }); } catch (e) { ctx.errorEquipo = 'El registro del equipo no se pudo leer ahora: prueba otra vez en un minuto.'; }
       }
       if (usos.length) {
-        mensajes.push({ role: 'assistant', content: bloques });          // tal cual (con su razonamiento)
-        mensajes.push({ role: 'user', content: resultados(usos, 'Todavía no: primero mira los resultados de las otras consultas y después llama a «responder» sola.') });
+        mensajes.push(...items, ...resultados(usos, 'Todavía no: primero mira los resultados de las otras consultas y después llama a «responder» sola.'));
         continue;
       }
       // Terminó sin «responder»: vale el texto que haya escrito (salvo que ya hubiera la respuesta entera:
       // después de «arregla el gráfico» suele cerrar con una frase suelta como «Listo, lo quité»)
       if (respaldo && respaldo.completa) break;
-      texto = bloques.filter(b => b && b.type === 'text').map(b => b.text).join('\n').trim();
+      texto = textoSuelto;
       break;
     }
   } catch (e) {
@@ -266,16 +231,17 @@ function tope(uid, ahora) {
 const olvidarTopes = () => _preguntas.clear();
 // Lo que ve la persona cuando algo falla
 const MENSAJES = {
-  clave: 'La AI no está disponible: la clave de Claude no sirve (la anularon en la cuenta de Anthropic). Hay que crear una clave nueva y guardarla en el servidor.',
-  saldo: 'La AI no está disponible: se acabó el saldo de la cuenta de Claude. Hay que recargarla en la cuenta de Anthropic.',
-  ocupado: 'Claude está muy ocupado en este momento. Prueba otra vez en un minuto.',
+  clave: 'La AI necesita una clave válida de OpenAI configurada en el servidor.',
+  saldo: 'La AI alcanzó un límite de la cuenta de OpenAI. Revisa la cuota y la facturación del proyecto.',
+  ocupado: 'OpenAI está muy ocupado en este momento. Prueba otra vez en un minuto.',
   tiempo: 'La respuesta tardó demasiado. Prueba otra vez o con una pregunta más concreta.',
-  red: 'No se pudo hablar con Claude. Prueba otra vez en un minuto.',
+  red: 'No se pudo hablar con OpenAI. Prueba otra vez en un minuto.',
   topeDia: 'Ya se llegó al tope de gasto de la AI por hoy. Mañana vuelve a funcionar (el tope se cambia en config/asistente.topeAIdia).',
   apagada: 'La AI está apagada por ahora (el tope de gasto diario está en 0).',
   enCurso: 'Hay otras preguntas a la AI en curso y el tope de gasto de hoy está casi lleno. Prueba otra vez en un minuto.',
-  claude: 'Claude no pudo contestar esta vez. Prueba otra vez.',
+  permisosAPI: 'La clave de OpenAI necesita acceso al modelo y a la API de respuestas.',
+  openai: 'OpenAI no pudo contestar esta vez. Prueba otra vez.',
   error: 'No se pudo contestar esta vez. Prueba otra vez en un minuto.'
 };
 
-module.exports = { preguntar, puedeUsar, tope, olvidarTopes, MENSAJES, SISTEMA, CALIDADES, RONDAS, PLAZO_MS, VUELTA_MIN_MS, LLAMADA_MS, reservaDe, costoVueltaDe, costoMaxDe, NOTA_CORTADA, turnosPrevios, fechaHoyTxt, cuerpoDe, errorClaude, MAX_PREGUNTA };
+module.exports = { preguntar, puedeUsar, tope, olvidarTopes, MENSAJES, SISTEMA, CALIDADES, RONDAS, PLAZO_MS, VUELTA_MIN_MS, LLAMADA_MS, reservaDe, costoVueltaDe, costoMaxDe, NOTA_CORTADA, turnosPrevios, fechaHoyTxt, cuerpoDe, MAX_PREGUNTA };

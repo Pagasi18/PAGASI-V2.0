@@ -4,8 +4,8 @@
 // hoy?? o qué vendedor tuvo más ventas" — y después: "haz el módulo de AI… dale sin parar".
 //
 // La pregunta va al servidor con la sesión del usuario (POST /equipo { accion: 'preguntaAI' }).
-// Allá Claude escoge las consultas (functions/lib/ai-consultas.js), el servidor hace las cuentas con
-// los datos de las dos compañías y Claude las explica. Aquí solo se muestra: el texto (un markdown
+// Allá OpenAI escoge las consultas (functions/lib/ai-consultas.js), el servidor hace las cuentas con
+// los datos de las dos compañías y OpenAI las explica. Aquí solo se muestra: el texto (un markdown
 // sencillo, siempre escapado) y los gráficos que pidió, con Chart.js como los del Dashboard.
 var _ai = { mensajes: [], pidiendo: false, t0: 0, reloj: null, borrador: '', uid: null, ctl: null };
 var _aiCharts = {};

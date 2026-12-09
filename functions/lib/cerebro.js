@@ -1,26 +1,15 @@
-/* El cerebro: una llamada directa a la API de Anthropic (claude-sonnet-5-5) con una herramienta
-   que devuelve la respuesta estructurada. Sin SDK: fetch. Si algo falla, quien llama responde
-   una frase de cortesia y marca la conversacion para una persona.                         */
+/* Paola y Patricia usan una herramienta para responder y anotar el resultado. */
 'use strict';
-const MODELO = 'claude-sonnet-5-5';
-const URL = 'https://api.anthropic.com/v1/messages';
-// Ahorro (Adam, 21-oct-2026): "prompt caching". El manual de Paola/Patricia trae primero la parte FIJA (reglas,
-// catálogo, sedes, requisitos) y después MARCA + lo de esa conversación. La parte fija se manda marcada para que
-// Anthropic la guarde ~5 minutos y la cobre al 10% en las llamadas siguientes (de cualquier conversación).
+const openai = require('./openai');
+const MODELO = openai.MODELOS.normal;
+
+// La parte fija va al principio para que OpenAI pueda reutilizar el prefijo entre conversaciones.
 const MARCA = '⟦fin de la parte fija⟧', CORTE = '\n\n' + MARCA + '\n\n';
 function sistemaEnBloques(sistema) {
   const s = String(sistema || ''), i = s.indexOf(CORTE);
   const fijo = i >= 0 ? s.slice(0, i) : s, resto = i >= 0 ? s.slice(i + CORTE.length) : '';
-  // 23-oct-2026: el manual guardado una HORA y no 5 minutos. Con 5 minutos se recargaba entero
-  // ~59 veces al día (cada vez que pasaban 5 minutos sin mensajes) y cada recarga de ~18 mil tokens
-  // costaba como 12 respuestas; con 1 hora se recarga ~4 veces al día. El historial de cada
-  // conversación sigue con 5 minutos (la regla de Claude: el de 1 hora va antes que el de 5).
-  const b = [{ type: 'text', text: fijo, cache_control: { type: 'ephemeral', ttl: '1h' } }];
-  if (resto.trim()) b.push({ type: 'text', text: resto });
-  return b;
+  return [fijo, resto].filter(x => x.trim()).map(openai.texto);
 }
-// El historial también queda guardado: la próxima respuesta de la misma conversación lo relee al 10%
-function conCache(t) { const c = t.map(x => Object.assign({}, x)), u = c[c.length - 1]; if (u) u.content = [{ type: 'text', text: String(u.content), cache_control: { type: 'ephemeral' } }]; return c; }
 
 const HERRAMIENTA = {
   name: 'responder',
@@ -88,69 +77,37 @@ function turnos(mensajes) {
   return t;
 }
 
-// Una llamada a la API. Sonnet 5.5 razona antes de responder por defecto y ese razonamiento se
-// comia el tope de salida (19-oct-2026: tope 700, stop_reason max_tokens y herramienta vacia):
-// aqui el razonamiento va apagado (respuestas mas rapidas y baratas) y el tope es holgado.
-async function llamar(f, apiKey, cuerpo, gasto) {
-  const r = await f(URL, { method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
-  const j = await r.json().catch(() => ({}));
-  if (gasto && j && j.usage) sumarUso(gasto, j.usage, cuerpo.model);
-  return { ok: r.ok, status: r.status, j };
-}
-// Precio por millón de tokens (USD) de cada modelo: entrada, salida, caché leída, caché escrita
-// 5 min y 1 hora. Sirve para anotar lo que gasta cada respuesta (config/asistenteUso).
-const PRECIOS = {
-  'claude-haiku-5-5': { entrada: 0.10, salida: 0.50, leida: 0.01, escrita5m: 0.125, escrita1h: 0.20 },
-  'claude-sonnet-5-5': { entrada: 2, salida: 10, leida: 0.20, escrita5m: 2.5, escrita1h: 4 },
-  'claude-opus-5-5': { entrada: 4, salida: 20, leida: 0.20, escrita5m: 5, escrita1h: 8 }
+const CALIDADES = {
+  economica: { modelo: openai.MODELOS.economica, tope: 1500, esfuerzo: 'none' },
+  normal: { modelo: MODELO, tope: 1500, esfuerzo: 'low' },
+  maxima: { modelo: openai.MODELOS.maxima, tope: 4000, esfuerzo: 'medium' }
 };
-function sumarUso(g, u, modelo) {
-  const p = PRECIOS[modelo] || PRECIOS['claude-sonnet-5-5'];
-  const cc = u.cache_creation || {}, w1h = +cc.ephemeral_1h_input_tokens || 0, w5m = cc.ephemeral_5m_input_tokens != null ? +cc.ephemeral_5m_input_tokens : Math.max(0, (+u.cache_creation_input_tokens || 0) - w1h);
-  g.llamadas++; g.entrada += +u.input_tokens || 0; g.salida += +u.output_tokens || 0; g.cacheLeida += +u.cache_read_input_tokens || 0; g.cacheEscrita += w5m + w1h;
-  g.costo += ((+u.input_tokens || 0) * p.entrada + (+u.output_tokens || 0) * p.salida + (+u.cache_read_input_tokens || 0) * p.leida + w5m * p.escrita5m + w1h * p.escrita1h) / 1e6;
-}
+
 function leer(j) {
-  const uso = (j.content || []).find(b => b.type === 'tool_use' && b.name === 'responder');
-  if (uso) { const v = validar(uso.input); if (v) return Object.assign(v, { uso: j.usage || null }); }
-  // Si contesto en texto plano, se usa como respuesta sin anotaciones
-  const texto = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
-  if (texto) return { reply: texto.slice(0, 1500), draft: null, summary: '', handoff: false, handoffReason: '', uso: j.usage || null };
+  const r = openai.leer(j);
+  if (r.negada) throw openai.error('OpenAI no pudo responder a este mensaje.', 'negado');
+  if (r.cortada) return null;
+  const uso = r.usos.find(u => u.name === 'responder');
+  const v = uso && validar(uso.input);
+  if (v) return { ...v, uso: j.usage || null };
+  if (r.texto) return { reply: r.texto.slice(0, 1500), draft: null, summary: '', handoff: false, handoffReason: '', uso: j.usage || null };
   return null;
 }
-// La calidad de cada asistente se escoge en Redes sociales (22-oct-2026, como Sandra de DARKSIDE).
-// Cada modelo pide el razonamiento a su manera: Haiku 5.5 lo apaga con 'disabled'; Sonnet 5.5
-// rechaza 'disabled' (400) y va sin el parametro, que es como venia trabajando desde el 19-oct;
-// Opus 5.5 tampoco deja apagarlo. Sonnet 5.5 y Opus 5.5 no aceptan obligar la herramienta
-// (tool_choice 'tool' da 400), asi que su reintento solo sube el tope.
-const CALIDADES = {
-  economica: { modelo: 'claude-haiku-5-5', tope: 1500, extra: { thinking: { type: 'disabled' } }, forzar: true },
-  // 23-oct-2026, Adam: "pensar menos". Se quedó sin saldo con Sonnet razonando al esfuerzo de
-  // fábrica (alto): ~1.500 tokens de salida por respuesta, la parte cara. Con esfuerzo bajo razona
-  // corto (la guía de Claude lo recomienda para chat) y cuesta más o menos la mitad.
-  normal: { modelo: MODELO, tope: 1500, extra: { output_config: { effort: 'low' } }, forzar: false },
-  maxima: { modelo: 'claude-opus-5-5', tope: 4000, extra: {}, forzar: false }
-};
+
 async function pensar({ apiKey, sistema, mensajes, fetchImpl, calidad }) {
-  const f = fetchImpl || fetch;
   const q = CALIDADES[calidad] || CALIDADES.normal;
-  const base = Object.assign({ model: q.modelo, max_tokens: q.tope, system: sistemaEnBloques(sistema), tools: [HERRAMIENTA], tool_choice: { type: 'auto' }, messages: conCache(turnos(mensajes)) }, q.extra);
-  const gasto = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
-  const listo = v => Object.assign(v, { gasto });
-  let r = await llamar(f, apiKey, base, gasto);
-  // Si esta version de la API no acepta como se pidio el razonamiento o el esfuerzo, se va sin ese parametro
-  if (!r.ok && r.status === 400 && base.thinking && /thinking/i.test(String(r.j.error && r.j.error.message || ''))) { delete base.thinking; r = await llamar(f, apiKey, base, gasto); }
-  if (!r.ok && r.status === 400 && base.output_config && /effort|output_config/i.test(String(r.j.error && r.j.error.message || ''))) { delete base.output_config; r = await llamar(f, apiKey, base, gasto); }
-  if (!r.ok) { const e = new Error((r.j.error && r.j.error.message) || ('Anthropic HTTP ' + r.status)); e.code = 'anthropic'; throw e; }
-  let v = leer(r.j);
-  if (v) return listo(v);
-  // Sin respuesta util (p. ej. se corto por el tope): un reintento con mas tope, y obligando la
-  // herramienta donde el modelo lo acepta
-  r = await llamar(f, apiKey, Object.assign({}, base, { max_tokens: q.tope + 1500 }, q.forzar ? { tool_choice: { type: 'tool', name: 'responder' } } : {}), gasto);
-  if (!r.ok) { const e = new Error((r.j.error && r.j.error.message) || ('Anthropic HTTP ' + r.status)); e.code = 'anthropic'; throw e; }
-  v = leer(r.j);
-  if (v) return listo(v);
-  throw new Error('El modelo no devolvió respuesta');
+  const instrucciones = sistemaEnBloques(sistema);
+  const input = turnos(mensajes);
+  if (instrucciones.length) input.unshift({ role: 'developer', content: instrucciones });
+  const cuerpo = {
+    model: q.modelo, max_output_tokens: q.tope, reasoning: { effort: q.esfuerzo },
+    tools: [openai.herramienta(HERRAMIENTA)], parallel_tool_calls: false, input
+  };
+  const gasto = openai.gastoNuevo();
+  const pedir = async datos => leer(await openai.pedir(apiKey, datos, { fetchImpl, gasto }));
+  const r = await pedir(cuerpo) || await pedir({ ...cuerpo, max_output_tokens: q.tope + 1500, tool_choice: openai.obligar('responder') });
+  if (!r) throw openai.error('El modelo no devolvió respuesta.', 'sinDatos');
+  return { ...r, gasto };
 }
 
 // Leer el recibo que manda el cliente (Adam, 1-nov-2026). Solo anota lo que ve: el pago queda recibido, sin confirmar,
@@ -162,18 +119,24 @@ const SISTEMA_RECIBO = 'Lees recibos de pago de una empresa venezolana que finan
 const TIPOS_RECIBO = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const limpioRecibo = (v, n) => typeof v === 'string' ? v.replace(/[<>"'`\\&]/g, '').trim().slice(0, n) : '';
 async function leerComprobante({ apiKey, bytes, mime, fetchImpl }) {
-  const tipo = String(mime || '').split(';')[0];
+  const tipo = String(mime || '').split(';')[0].trim().toLowerCase();
   if (!bytes || bytes.length > 4.5 * 1024 * 1024) return null;
   const b64 = Buffer.from(bytes).toString('base64');
-  const bloque = TIPOS_RECIBO.includes(tipo) ? { type: 'image', source: { type: 'base64', media_type: tipo, data: b64 } } : tipo === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: tipo, data: b64 } } : null;
-  if (!bloque) return null;
-  const gasto = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
-  const r = await llamar(fetchImpl || fetch, apiKey, { model: MODELO, max_tokens: 1500, output_config: { effort: 'low' }, system: SISTEMA_RECIBO, tools: [HERRAMIENTA_RECIBO], messages: [{ role: 'user', content: [bloque, { type: 'text', text: 'Anota este recibo.' }] }] }, gasto);
-  if (!r.ok) throw new Error('Anthropic HTTP ' + r.status);
-  const uso = (r.j.content || []).find(b => b.type === 'tool_use' && b.name === 'anotar_recibo');
+  if (!TIPOS_RECIBO.includes(tipo) && tipo !== 'application/pdf') return null;
+  const bloque = openai.archivo(tipo, b64, 'comprobante.pdf');
+  const gasto = openai.gastoNuevo();
+  const j = await openai.pedir(apiKey, {
+    model: MODELO, max_output_tokens: 1500, reasoning: { effort: 'low' },
+    instructions: SISTEMA_RECIBO, tools: [openai.herramienta(HERRAMIENTA_RECIBO)],
+    tool_choice: openai.obligar('anotar_recibo'), parallel_tool_calls: false,
+    input: [{ role: 'user', content: [bloque, openai.texto('Anota este recibo.')] }]
+  }, { fetchImpl, gasto });
+  const r = openai.leer(j);
+  if (r.negada || r.cortada) return null;
+  const uso = r.usos.find(b => b.name === 'anotar_recibo');
   if (!uso || !uso.input) return null;
   const i = uso.input, monto = typeof i.monto === 'number' && i.monto > 0 ? Math.round(i.monto * 100) / 100 : null, moneda = ['USD', 'USDT', 'BS'].includes(i.moneda) ? i.moneda : '';
   return { esComprobante: i.es_comprobante === true, monto, moneda, fecha: /^\d{4}-\d{2}-\d{2}$/.test(String(i.fecha || '')) ? i.fecha : '', referencia: limpioRecibo(i.referencia, 40), banco: limpioRecibo(i.banco, 40), gasto };
 }
 
-module.exports = { leerComprobante, pensar, validar, turnos, cedulaLimpia, HERRAMIENTA, MODELO, CALIDADES, PRECIOS, sumarUso, MARCA, CORTE, sistemaEnBloques };
+module.exports = { leerComprobante, pensar, validar, turnos, cedulaLimpia, HERRAMIENTA, MODELO, CALIDADES, MARCA, CORTE, sistemaEnBloques };

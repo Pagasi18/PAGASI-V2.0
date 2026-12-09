@@ -250,25 +250,17 @@ function _rsPintarComentarios(){
 function _rsRefrescarComentarios(){ _rsPintarContadores(); _rsPintarComentarios(); }
 
 // ── La ventana de cada asistente (Adam, 22-oct-2026: "ponme así un botón como el de Darkside") ──
-// Como "Sandra" de DARKSIDE: dónde responde, la calidad de Claude (y lo que cuesta), lo que debe
-// saber y cómo está conectada. Lo lee el servidor de config/asistente de la 26 (pagasi.io):
-// responde {canal: false} la apaga en ese canal, calidad {ventas|cobranza} escoge el modelo.
-// Costos: con lo que contestan hoy (21-oct: ~300 respuestas de Paola al día, ~30 de Patricia), su
-// manual guardado en caché (~18 mil tokens), lo que escribe cada modelo (prueba real del 22-oct:
-// 900 a 1.500 tokens por respuesta; con la Normal pensando corto desde el 23-oct, ~410) y los
-// precios de Claude por millón de tokens.
+// El servidor lee los canales y la calidad de cada asistente desde config/asistente.
 var RS_ASIS = {
-  ventas: { nombre: 'Paola', area: 'ventas', volumen: 'unos 300 mensajes al día, lo que contesta hoy',
-    canales: [['instagram', 'Instagram (mensajes)', 'ig'], ['whatsappVentas', 'WhatsApp (ventas)', 'wa'], ['comentariosIg', 'Comentarios de Instagram', 'ig'], ['messenger', 'Messenger', 'ms', true], ['comentariosFb', 'Comentarios de Facebook', 'fb', true]],
-    costos: { economica: '≈ $5–15 al mes', normal: '≈ $75–160 al mes', maxima: '≈ $300–550 al mes' } },
-  cobranza: { nombre: 'Patricia', area: 'cobranza', volumen: 'unos 30 mensajes al día',
-    canales: [['whatsappCobranza', 'WhatsApp (respuestas a los clientes)', 'wa']],
-    costos: { economica: '≈ menos de $1 al mes', normal: '≈ $5–10 al mes', maxima: '≈ $20–40 al mes' } }
+  ventas: { nombre: 'Paola', area: 'ventas',
+    canales: [['instagram', 'Instagram (mensajes)', 'ig'], ['whatsappVentas', 'WhatsApp (ventas)', 'wa'], ['comentariosIg', 'Comentarios de Instagram', 'ig'], ['messenger', 'Messenger', 'ms', true], ['comentariosFb', 'Comentarios de Facebook', 'fb', true]] },
+  cobranza: { nombre: 'Patricia', area: 'cobranza',
+    canales: [['whatsappCobranza', 'WhatsApp (respuestas a los clientes)', 'wa']] }
 };
 var RS_CALIDADES = [
-  { id: 'economica', nombre: 'Económica', modelo: 'Claude Haiku', nota: 'Respuestas más simples' },
-  { id: 'normal', nombre: 'Normal', modelo: 'Claude Sonnet', nota: 'La recomendada · la de hoy' },
-  { id: 'maxima', nombre: 'Máxima', modelo: 'Claude Opus', nota: 'La más lista' }
+  { id: 'economica', nombre: 'Económica', modelo: 'GPT-5.4 nano', precio: '$0,20 / $1,25' },
+  { id: 'normal', nombre: 'Normal', modelo: 'GPT-5.4 mini', precio: '$0,75 / $4,50' },
+  { id: 'maxima', nombre: 'Máxima', modelo: 'GPT-5.4', precio: '$2,50 / $15,00' }
 ];
 var _RS_CHISPA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
 // Messenger (el rayo) y Facebook (la f), para los interruptores
@@ -285,7 +277,7 @@ function _rsUsoHoy(area){
   var ult = suyas.filter(function(c){ return c.ultimoAutor === 'asistente'; }).map(function(c){ return String(c.ultimoMensajeHora || ''); }).sort().pop() || '';
   return { hoy: hoy, ultima: ult };
 }
-// ── Lo que gastan de verdad en Claude (lo anota el servidor en config/asistenteUso, 23-oct-2026) ──
+// ── Lo que gastan de verdad en IA (lo anota el servidor en config/asistenteUso, 23-oct-2026) ──
 // dias.{fecha}.{ventas|cobranza}: { llamadas, entrada, salida, cacheLeida, cacheEscrita, costo }
 function _rsGastoDe(uso, area, desde, hasta){
   var r = { costo: 0, llamadas: 0 }, d = (uso && uso.dias) || {};
@@ -310,13 +302,13 @@ function rsAsistente(area){
   var A = RS_ASIS[area] || RS_ASIS.ventas, cfg = window._waCfg || {}, resp = cfg.responde || {}, calidad = (cfg.calidad || {})[A.area] || 'normal';
   var puede = typeof isAdminUser === 'function' && isAdminUser(), aqui = waConectado() || waConectadoCanal('instagram');
   var editable = puede && aqui && !!(typeof db !== 'undefined' && db), uso = _rsUsoHoy(A.area);
-  var claudeOk = !!uso.ultima && (Date.now() - new Date(uso.ultima).getTime()) < 48 * 3600 * 1000;
+  var asistenteRespondio = !!uso.ultima && (Date.now() - new Date(uso.ultima).getTime()) < 48 * 3600 * 1000;
   // Los recordatorios tienen su propio campo (config/asistente.recordatorios): el servidor los manda salvo que diga false
   var fila = function(id, txt, ic, pend, sub){ var on = pend ? false : id === 'recordatorios' ? cfg.recordatorios !== false : resp[id] !== false;
     return '<label class="rs-swf"><span class="ic ' + ic + '">' + (_RS_ICONOS[ic] || _waIcono(ic === 'wa' ? 'wa' : ic === 'rl' ? 'bot' : 'ig')) + '</span><span class="t">' + txt + (pend ? ' <span class="wa-pill gris">sin conectar</span>' : '') + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
       + '<input type="checkbox" role="switch" class="rs-sw" data-canal="' + id + '"' + (on ? ' checked' : '') + (pend || !editable ? ' disabled' : '') + '></label>'; };
   var h = '<div class="rs-v">'
-    + '<h4>Lo que gasta ' + A.nombre + ' en Claude</h4><div id="rs-gasto"><div class="sv">Cargando…</div></div>'
+    + '<h4>Lo que gasta ' + A.nombre + ' en IA</h4><div id="rs-gasto"><div class="sv">Cargando…</div></div>'
     + (!aqui ? '<div class="aviso" style="margin:0 0 12px">En esta compañía ' + A.nombre + ' no está conectada a Meta: lo que ves es de muestra. Las asistentes se configuran en <b>pagasi.io</b>.</div>' : '')
     + '<h4>Dónde responde ' + A.nombre + '</h4><div class="sv">Apagada en un canal, los mensajes igual llegan aquí; los responde el equipo.</div><div class="rs-sws">'
     + A.canales.map(function(c){ return fila(c[0], c[1], c[2], c[3]); }).join('')
@@ -324,15 +316,15 @@ function rsAsistente(area){
     + '</div>' + (A.area === 'cobranza' ? '<div class="aviso">Con los recordatorios encendidos, Patricia les escribe a los clientes de verdad todos los días a las 8:30 am: 3 días antes de vencer, el día del vencimiento y, si se atrasan, al día siguiente, a los 3 y a los 7 días. Con acuerdo de pago, el día antes y el mismo día del compromiso.</div>' : '')
     + '<h4>Cómo va ' + A.nombre + ' según el equipo</h4><div id="rs-calidad"><div class="sv">Cargando…</div></div>'
     + (A.area === 'ventas' ? _rsComentaMotoHtml(cfg, editable) + _rsRepartoHtml(cfg, editable) + _rsSeguimientoHtml(cfg, editable) : '')
-    + '<h4>Calidad de ' + A.nombre + '</h4><div class="sv">Lo que paga Pagasi en Claude. Aproximado, con ' + A.volumen + '.</div><div class="rs-qs" role="radiogroup">'
-    + RS_CALIDADES.map(function(q){ return '<label class="rs-q' + (q.id === calidad ? ' on' : '') + '"><input type="radio" name="rs-calidad" value="' + q.id + '"' + (q.id === calidad ? ' checked' : '') + (editable ? '' : ' disabled') + ' onchange="document.querySelectorAll(\'.rs-q\').forEach(function(e){ e.classList.toggle(\'on\', e.contains(this)); }, this)"><b>' + q.nombre + '</b><span>' + A.costos[q.id] + '</span><small>' + q.modelo + ' · ' + q.nota + '</small></label>'; }).join('')
+    + '<h4>Calidad de ' + A.nombre + '</h4><div class="sv">Tarifa de OpenAI por millón de tokens de entrada y de salida.</div><div class="rs-qs" role="radiogroup">'
+    + RS_CALIDADES.map(function(q){ return '<label class="rs-q' + (q.id === calidad ? ' on' : '') + '"><input type="radio" name="rs-calidad" value="' + q.id + '"' + (q.id === calidad ? ' checked' : '') + (editable ? '' : ' disabled') + ' onchange="document.querySelectorAll(\'.rs-q\').forEach(function(e){ e.classList.toggle(\'on\', e.contains(this)); }, this)"><b>' + q.nombre + '</b><span>' + q.precio + '</span><small>' + q.modelo + '</small></label>'; }).join('')
     + '</div>'
     + '<h4>Lo que ' + A.nombre + ' debe saber</h4><div class="sv">' + (A.area === 'ventas' ? 'Promociones, horarios, qué decir de una sede, a quién pasar los interesados. Ya conoce precios, inicial, cuotas y cómo se solicita. Lo que escribas aquí manda sobre todo lo demás.' : 'Lo que debe tener en cuenta esta semana. Ejemplos: "esta semana no se reciben pagos en efectivo", "si preguntan por refinanciar, pásalos a Samantha". Lo que escribas aquí manda sobre todo lo demás.') + '</div>'
     + '<textarea class="fta" id="rs-instr"' + (editable ? '' : ' disabled') + ' placeholder="' + (A.area === 'ventas' ? 'Ej.:\nEsta semana: casco gratis con la Veloz\nSábados la sede de Valencia abre hasta la 1 pm' : 'Ej.:\nEsta semana no se reciben pagos en efectivo') + '">' + _waEsc(A.area === 'ventas' ? (cfg.instruccionesVentas || '') : (cfg.instrucciones || '')) + '</textarea>'
     + (A.area === 'cobranza' ? '<h4>Cómo pagar · clientes de PAGASI 18</h4><div class="sv">Lo único que Patricia le da al cliente cuando pregunta dónde pagar. Si está vacío, lo manda con el equipo.</div><textarea class="fta" id="rs-pago" style="min-height:110px" placeholder="Banco, titular y RIF&#10;Cuenta en dólares: …&#10;Cuenta en bolívares: …&#10;Pago Móvil: banco, teléfono, RIF&#10;Binance: …"' + (editable ? '' : ' disabled') + '>' + _waEsc(cfg.datosPago || '') + '</textarea><h4>Cómo pagar · clientes de PAGASI 26</h4><textarea class="fta" id="rs-pago26" style="min-height:110px" placeholder="Banco, titular y RIF&#10;Cuenta en dólares: …&#10;Cuenta en bolívares: …&#10;Pago Móvil: banco, teléfono, RIF&#10;Binance: …"' + (editable ? '' : ' disabled') + '>' + _waEsc(cfg.datosPago26 || '') + '</textarea>' : '')
     + (cfg.actualizadoEn ? '<div class="sv" style="margin-top:6px">Última vez: ' + _waEsc(cfg.actualizadoPor || 'alguien') + ', ' + _waHora(cfg.actualizadoEn) + '</div>' : '')
     + '<h4>Conexión</h4><div class="rs-cx">'
-    + [['Meta (la app de Pagasi)', aqui], [A.area === 'ventas' ? 'Instagram' + (cfg.instagram ? ' @' + _waEsc(String(cfg.instagram).replace(/^@/, '')) : '') : 'WhatsApp ' + _waEsc(cfg.telefono || ''), A.area === 'ventas' ? !!cfg.instagram : waConectado()], [A.area === 'ventas' ? 'WhatsApp ' + _waEsc(cfg.telefono || '') : 'Plantillas de recordatorio', A.area === 'ventas' ? waConectado() : !!(cfg.plantillas && Object.keys(cfg.plantillas).length)], [A.area === 'ventas' ? 'Messenger' : '', false], ['Claude (la inteligencia de ' + A.nombre + ')', claudeOk]]
+    + [['Meta (la app de Pagasi)', aqui], [A.area === 'ventas' ? 'Instagram' + (cfg.instagram ? ' @' + _waEsc(String(cfg.instagram).replace(/^@/, '')) : '') : 'WhatsApp ' + _waEsc(cfg.telefono || ''), A.area === 'ventas' ? !!cfg.instagram : waConectado()], [A.area === 'ventas' ? 'WhatsApp ' + _waEsc(cfg.telefono || '') : 'Plantillas de recordatorio', A.area === 'ventas' ? waConectado() : !!(cfg.plantillas && Object.keys(cfg.plantillas).length)], [A.area === 'ventas' ? 'Messenger' : '', false], ['OpenAI (la inteligencia de ' + A.nombre + ')', asistenteRespondio]]
         .filter(function(x){ return x[0]; }).map(function(x){ return '<span class="' + (x[1] ? 'ok' : '') + '">' + (x[1] ? _RS_OK : _RS_NO) + x[0] + '</span>'; }).join('')
     + '</div></div>';
   if(typeof setMicon === 'function') setMicon('whatsapp');
@@ -402,14 +394,14 @@ function _rsSeguimientoHtml(cfg, editable){
 }
 // "Comenta MOTO" (Adam, 24-oct-2026: "vamos a hacer esto"): en las publicaciones se pide comentar una palabra y Paola le
 // escribe por privado a quien la comenta, con el precio, la inicial y la cuota de la moto de la publicación. Lo hace el
-// servidor al instante y sin Claude (config/asistente.comentaMoto { activo, palabras }).
+// servidor al instante y sin OpenAI (config/asistente.comentaMoto { activo, palabras }).
 function _rsComentaMotoHtml(cfg, editable){
   var C = cfg.comentaMoto || {}, pal = Array.isArray(C.palabras) && C.palabras.length ? C.palabras : ['moto'];
   var hace7 = new Date(Date.now() - 7 * 86400000).toISOString();
   var coms = (window._waComs || []).filter(function(c){ return c.palabraClave && String(c.hora || '') >= hace7; });
   var dms = coms.filter(function(c){ return c.privado && c.privado.enviado; });
   var respondieron = dms.filter(function(c){ var v = _rsComConv(c); return v && v.ultimoEntranteHora && String(v.ultimoEntranteHora) > String(c.respondidoEn || c.hora); }).length;
-  return '<h4>Comenta MOTO</h4><div class="sv">' + (C.activo ? 'Encendido. ' : 'Apagado. ') + 'Cuando alguien comenta la palabra en una publicación, Paola le escribe <b>por mensaje directo</b> con el precio de contado, la inicial y las cuotas de la moto de esa publicación, y le contesta corto en público ("te escribí por mensaje directo"). Sale al instante y no gasta Claude. Para que sepa cuál moto es, el texto de la publicación tiene que traer el modelo como está en el catálogo (por ejemplo "EK Xpress 150 Lite"); si no lo trae, le pregunta qué moto quiere. Si la persona contesta, sigue Paola.</div>'
+  return '<h4>Comenta MOTO</h4><div class="sv">' + (C.activo ? 'Encendido. ' : 'Apagado. ') + 'Cuando alguien comenta la palabra en una publicación, Paola le escribe <b>por mensaje directo</b> con el precio de contado, la inicial y las cuotas de la moto de esa publicación, y le contesta corto en público ("te escribí por mensaje directo"). Sale al instante y no gasta OpenAI. Para que sepa cuál moto es, el texto de la publicación tiene que traer el modelo como está en el catálogo (por ejemplo "EK Xpress 150 Lite"); si no lo trae, le pregunta qué moto quiere. Si la persona contesta, sigue Paola.</div>'
     + '<div class="rs-sws"><label class="rs-swf"><span class="t">Escribirle por privado a quien comente la palabra</span><input type="checkbox" role="switch" class="rs-sw" id="rs-cm-on"' + (C.activo ? ' checked' : '') + (editable ? '' : ' disabled') + '></label></div>'
     + '<input class="fi" id="rs-cm-pal" style="width:100%" value="' + _waEsc(pal.join(', ').toUpperCase()) + '"' + (editable ? '' : ' disabled') + ' placeholder="MOTO">'
     + '<div class="sv" style="margin-top:4px">Palabras separadas por coma (MOTO también cuenta MOTOS). Solo vale si el comentario es corto, de 5 palabras o menos. Últimos 7 días: ' + coms.length + ' comentario' + (coms.length === 1 ? '' : 's') + ' con la palabra, ' + dms.length + ' mensaje' + (dms.length === 1 ? '' : 's') + ' directo' + (dms.length === 1 ? '' : 's') + ', ' + respondieron + ' respondi' + (respondieron === 1 ? 'ó' : 'eron') + '.</div>';
@@ -520,7 +512,7 @@ function _rsMetricasHtml(){
     + kpi('Quieren comprar', String(leads), pct(leads, ventasN) + ' de las ' + ventasN + ' conversaciones de ventas')
     + kpi('Comentarios en Instagram', String(coms.length), 'En anuncios ' + cAd + ' · en publicaciones ' + (coms.length - cAd) + ' · Paola contestó ' + pct(cResp, coms.length))
     + (function(){ var g = _rsGastoDe(window._rsUso, '', desde, _waFechaLocal(hoy)), gv = _rsGastoDe(window._rsUso, 'ventas', desde, _waFechaLocal(hoy)), gc = _rsGastoDe(window._rsUso, 'cobranza', desde, _waFechaLocal(hoy));
-        return window._rsUso ? kpi('Gasto en Claude', _rsDinero(g.costo), 'Paola ' + _rsDinero(gv.costo) + ' · Patricia ' + _rsDinero(gc.costo) + (leads ? ' · ' + _rsDinero(g.costo / leads) + ' por cada "quiere comprar"' : '')) : ''; })()
+        return window._rsUso ? kpi('Gasto en IA', _rsDinero(g.costo), 'Paola ' + _rsDinero(gv.costo) + ' · Patricia ' + _rsDinero(gc.costo) + (leads ? ' · ' + _rsDinero(g.costo / leads) + ' por cada "quiere comprar"' : '')) : ''; })()
     + '</div>';
   // Gráfico: personas que escribieron por día, Instagram y WhatsApp apilados
   var porDia = lista.map(function(f){ var d = nuevas.filter(function(c){ return _rsDiaLocal(c.creado || c.ultimoMensajeHora) === f; }); return { f: f, ig: d.filter(esIg).length, wa: d.filter(function(c){ return !esIg(c); }).length }; });

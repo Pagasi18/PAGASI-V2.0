@@ -1,5 +1,5 @@
 // Cobranza por WhatsApp (18-oct-2026): el lado del servidor, con piezas falsas (sin red, sin Meta,
-// sin Claude). Se prueba lo que llega de Meta, el briefing, la respuesta del cerebro, el flujo
+// sin OpenAI). Se prueba lo que llega de Meta, el briefing, la respuesta del cerebro, el flujo
 // completo de un mensaje en las dos companias, los comprobantes, los estados, el equipo y los
 // recordatorios.
 const path = require('path');
@@ -77,14 +77,20 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   // ── 3. El cerebro: validación y turnos ──
   ok('una respuesta bien formada pasa y la promesa queda limpia', JSON.stringify(cerebro.validar({ reply: 'ok', draft: { tipo: 'promesa', fecha: '2026-10-24', monto: 50, nota: 'sábado' }, summary: 's', handoff: true, handoffReason: 'queja' })) === JSON.stringify({ reply: 'ok', draft: { tipo: 'promesa', fecha: '2026-10-24', monto: 50, nota: 'sábado' }, summary: 's', handoff: true, handoffReason: 'queja' }));
   ok('sin reply o con razón inventada se corrige o se descarta', cerebro.validar({ summary: 'x' }) === null && cerebro.validar({ reply: 'x', summary: '', handoff: true, handoffReason: 'zzz' }).handoffReason === 'otro' && cerebro.validar({ reply: 'x', draft: { tipo: 'promesa', fecha: 'mañana' }, summary: '', handoff: false }).draft === null);
-  // Ahorro (21-oct-2026): la parte fija del manual va guardada en Anthropic (cache_control) y lo de la conversación aparte
+  const llamada = (call_id, name, args) => ({ type: 'function_call', call_id, name, arguments: JSON.stringify(args), status: 'completed' });
+  const hola = llamada('call_hola', 'responder', { reply: 'Hola', summary: '', handoff: false });
+  // La parte fija del manual conserva su posición para reutilizar el prefijo.
   {
     let cuerpo = null;
-    const fakeFetch = async (u, o) => { cuerpo = JSON.parse(o.body); return { ok: true, status: 200, json: async () => ({ content: [{ type: 'tool_use', name: 'responder', input: { reply: 'Hola', summary: '', handoff: false } }], usage: {} }) }; };
+    const fakeFetch = async (u, o) => { cuerpo = JSON.parse(o.body); return { ok: true, status: 200, json: async () => ({ output: [llamada('call_prueba', 'responder', { reply: 'Hola', summary: '', handoff: false })], usage: {} }) }; };
     const sis = ventas.armarVentas({ motos: [], cond: null, sedes: [{ nombre: 'EK Trujillo', ciudad: 'VALERA', vendidas: [] }], hoy: '2026-10-21', usuario: 'ana', canal: 'instagram' });
     await cerebro.pensar({ apiKey: 'x', sistema: sis + '\n\nATENCIÓN: prueba', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fakeFetch });
-    ok('ahorro: el manual va en 2 bloques, el fijo guardado (cache_control) y la persona y los avisos en el segundo, sin la marca', Array.isArray(cuerpo.system) && cuerpo.system.length === 2 && cuerpo.system[0].cache_control && cuerpo.system[0].cache_control.type === 'ephemeral' && !cuerpo.system[1].cache_control && /LA PERSONA/.test(cuerpo.system[1].text) && /ATENCIÓN: prueba/.test(cuerpo.system[1].text) && /CATÁLOGO|SEDES ALIADAS/.test(cuerpo.system[0].text) && !JSON.stringify(cuerpo.system).includes(cerebro.MARCA));
-    ok('ahorro: el último mensaje de la conversación también queda guardado', cuerpo.messages[cuerpo.messages.length - 1].content[0].cache_control.type === 'ephemeral');
+    const instrucciones = cuerpo.input[0].content;
+    ok('el manual fijo abre la solicitud y lo específico de la conversación va después',
+      cuerpo.input[0].role === 'developer' && instrucciones.length === 2 && /CATÁLOGO|SEDES ALIADAS/.test(instrucciones[0].text) &&
+      /LA PERSONA/.test(instrucciones[1].text) && /ATENCIÓN: prueba/.test(instrucciones[1].text) && !JSON.stringify(instrucciones).includes(cerebro.MARCA));
+    ok('el último turno lleva el mensaje del cliente y la API se llama con store:false',
+      cuerpo.input.at(-1).role === 'user' && cuerpo.input.at(-1).content === 'hola' && cuerpo.store === false);
     const otra = ventas.armarVentas({ motos: [], cond: null, sedes: [{ nombre: 'EK Trujillo', ciudad: 'VALERA', vendidas: [] }], hoy: '2026-10-21', usuario: 'luis', nombrePerfil: 'Luis', canal: 'instagram' });
     ok('ahorro: la parte fija es idéntica para dos personas distintas (así se reutiliza entre conversaciones)', cerebro.sistemaEnBloques(sis)[0].text === cerebro.sistemaEnBloques(otra)[0].text);
     const b1 = cerebro.sistemaEnBloques(briefing.armar({ empresa: 'PAGASI 26', cliente: { nombre: 'ANA PÉREZ' }, creditos: [], hoy: '2026-10-21' })), b2 = cerebro.sistemaEnBloques(briefing.armar({ empresa: 'PAGASI 26', cliente: null, creditos: [], hoy: '2026-10-21', nombrePerfil: 'X' }));
@@ -234,8 +240,19 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   rl = await recordatorios.correr(Al.deps, { hoy: HOY, plantillas: {}, lista: ['26:M-2'] });
   ok('con lista, solo se le escribe a los de la lista', Al.plantillas.length === 1 && Al.plantillas[0].a === '+584149998877');
   const cerebroR = require('../functions/lib/cerebro');
-  const lr = await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'image/png', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ usage: {}, content: [{ type: 'tool_use', name: 'anotar_recibo', input: { es_comprobante: true, monto: 25.005, moneda: 'USD', fecha: 'ayer', referencia: '<b>12', banco: null } }] }) }) });
+  const lr = await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'image/png', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ usage: {}, output: [llamada('call_prueba', 'anotar_recibo', { es_comprobante: true, monto: 25.005, moneda: 'USD', fecha: 'ayer', referencia: '<b>12', banco: null })] }) }) });
   ok('lo leído se limpia antes de guardarse', lr.monto === 25.01 && lr.fecha === '' && lr.referencia === 'b12' && lr.banco === '');
+  let solicitudPDF;
+  await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('%PDF-1.4'), mime: 'application/pdf',
+    fetchImpl: async (url, o) => {
+      solicitudPDF = JSON.parse(o.body);
+      return { ok: true, status: 200, json: async () => ({ status: 'completed',
+        output: [llamada('call_pdf', 'anotar_recibo', { es_comprobante: true })] }) };
+    } });
+  ok('la lectura de un comprobante PDF usa input_file y la herramienta de recibos',
+    solicitudPDF.input[0].content[0].type === 'input_file' &&
+    solicitudPDF.input[0].content[0].file_data.startsWith('data:application/pdf;base64,') &&
+    solicitudPDF.tool_choice.name === 'anotar_recibo' && solicitudPDF.store === false);
   ok('un archivo que no se puede leer no llama a nadie', (await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'audio/ogg', fetchImpl: async () => { throw new Error('no'); } })) === null);
   // Cada compañía con sus propias cuentas: un cliente de la 26 nunca ve las de la 18
   const Ap = armar(); Ap.deps.cfg = Object.assign({}, Ap.deps.cfg, { datosPago: 'CUENTA-DE-LA-18', datosPago26: '' });
@@ -575,31 +592,25 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
 
   // ── Redes sociales (22-oct-2026): la calidad escoge el modelo y cada asistente se apaga por canal ──
   {
-    const cuerpos = []; let primera = true;
-    const responde = (ok, j) => ({ ok, status: ok ? 200 : 400, json: async () => j });
-    const util = { content: [{ type: 'tool_use', name: 'responder', input: { reply: 'Hola', summary: '', handoff: false } }], usage: {} };
-    const fetchQ = async (u, o) => { cuerpos.push(JSON.parse(o.body)); return responde(true, util); };
+    const cuerpos = [];
+    const responde = j => ({ ok: true, status: 200, json: async () => j });
+    const util = { status: 'completed', output: [hola], usage: {} };
+    const fetchQ = async (u, o) => { cuerpos.push(JSON.parse(o.body)); return responde(util); };
     for (const q of ['economica', 'normal', 'maxima', undefined]) await cerebro.pensar({ apiKey: 'x', sistema: 'S', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fetchQ, calidad: q });
-    ok('calidad Económica: Claude Haiku 5.5, con el razonamiento apagado', cuerpos[0].model === 'claude-haiku-5-5' && cuerpos[0].thinking && cuerpos[0].thinking.type === 'disabled');
-    ok('calidad Normal: Claude Sonnet 5.5, sin el parámetro de razonamiento y pensando corto (esfuerzo bajo, 23-oct)', cuerpos[1].model === 'claude-sonnet-5-5' && !('thinking' in cuerpos[1]) && cuerpos[1].output_config && cuerpos[1].output_config.effort === 'low');
-    ok('calidad Máxima: Claude Opus 5.5, sin intentar apagar el razonamiento (no lo deja)', cuerpos[2].model === 'claude-opus-5-5' && !('thinking' in cuerpos[2]) && cuerpos[2].max_tokens >= 3000);
-    ok('sin calidad escogida, la Normal', cuerpos[3].model === 'claude-sonnet-5-5');
-    // Si la API no aceptara el esfuerzo, se va sin él (no se queda sin contestar)
-    {
-      const enviados = []; let n = 0;
-      const fE = async (u, o) => { const b = JSON.parse(o.body); enviados.push(b); n++; if (n === 1) return responde(false, { error: { message: 'output_config.effort: invalid value' } }); return responde(true, util); };
-      const rE = await cerebro.pensar({ apiKey: 'x', sistema: 'S', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fE, calidad: 'normal' });
-      ok('si la API rechaza el esfuerzo, reintenta sin él y contesta', rE && rE.reply === 'Hola' && enviados.length === 2 && !('output_config' in enviados[1]));
-    }
-    // Reintento sin respuesta útil: Sonnet/Opus 5.5 no aceptan obligar la herramienta
-    for (const q of ['normal', 'economica']) {
-      cuerpos.length = 0; primera = true;
-      const fetchR = async (u, o) => { cuerpos.push(JSON.parse(o.body)); if (primera) { primera = false; return responde(true, { content: [], usage: {} }); } return responde(true, util); };
-      await cerebro.pensar({ apiKey: 'x', sistema: 'S', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fetchR, calidad: q });
-      if (q === 'normal') ok('reintento en Normal: más tope y SIN obligar la herramienta (daría 400)', cuerpos.length === 2 && cuerpos[1].tool_choice.type === 'auto' && cuerpos[1].max_tokens > cuerpos[0].max_tokens);
-      else ok('reintento en Económica: obliga la herramienta (Haiku sí lo acepta)', cuerpos.length === 2 && cuerpos[1].tool_choice.type === 'tool');
-    }
-    // Paola apagada en Instagram: el mensaje llega, no se le pregunta a Claude ni se responde
+    ok('Económica usa GPT-5.4 nano sin razonamiento', cuerpos[0].model === 'gpt-5.4-nano' && cuerpos[0].reasoning.effort === 'none');
+    ok('Normal usa GPT-5.4 mini con esfuerzo bajo', cuerpos[1].model === 'gpt-5.4-mini' && cuerpos[1].reasoning.effort === 'low');
+    ok('Máxima usa GPT-5.4 con más espacio de salida', cuerpos[2].model === 'gpt-5.4' && cuerpos[2].max_output_tokens >= 3000);
+    ok('sin calidad escogida, la Normal', cuerpos[3].model === 'gpt-5.4-mini');
+    cuerpos.length = 0;
+    const fetchR = async (u, o) => {
+      cuerpos.push(JSON.parse(o.body));
+      return responde(cuerpos.length === 1 ? { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] } : util);
+    };
+    const r = await cerebro.pensar({ apiKey: 'x', sistema: 'S', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fetchR });
+    ok('una respuesta vacía se reintenta una vez, con más espacio y con la herramienta obligatoria',
+      r.reply === 'Hola' && cuerpos.length === 2 && cuerpos[1].tool_choice.type === 'function' &&
+      cuerpos[1].tool_choice.name === 'responder' && cuerpos[1].max_output_tokens > cuerpos[0].max_output_tokens);
+    // Paola apagada en Instagram: el mensaje llega, no se le pregunta a OpenAI ni se responde
     const R = armar(); R.deps.cfg.responde = { instagram: false };
     R.cerebroFalso.ultimo = null; const igAntes = R.ig.length;
     const ra = await procesar.procesarMensaje(R.deps, { canal: 'instagram', metaId: 'mid.apag', de: '777001', nombre: '', tipo: 'texto', texto: 'precio?', medio: null, hora: AHORA });
@@ -629,22 +640,25 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
     ok('métricas: si Meta niega algo, avisa con su mensaje', err && /sin permiso/.test(err.message));
   }
 
-  // ── Bajar costos (23-oct-2026): el manual guardado 1 hora y lo que gasta cada respuesta ──
+  // ── Contabilizar el uso de OpenAI ──
   {
     let cuerpo = null;
-    const fU = async (u, o) => { cuerpo = JSON.parse(o.body); return { ok: true, status: 200, json: async () => ({ content: [{ type: 'tool_use', name: 'responder', input: { reply: 'Hola', summary: '', handoff: false } }],
-      usage: { input_tokens: 100, output_tokens: 400, cache_read_input_tokens: 18000, cache_creation_input_tokens: 1500, cache_creation: { ephemeral_5m_input_tokens: 1500, ephemeral_1h_input_tokens: 0 } } }) }; };
+    const fU = async (u, o) => {
+      cuerpo = JSON.parse(o.body);
+      return { ok: true, status: 200, json: async () => ({ status: 'completed', output: [hola],
+        usage: { input_tokens: 18100, output_tokens: 400, input_tokens_details: { cached_tokens: 18000 } } }) };
+    };
     const r = await cerebro.pensar({ apiKey: 'x', sistema: 'FIJO ' + cerebro.CORTE + ' persona', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fU, calidad: 'normal' });
-    ok('el manual se guarda 1 hora (ttl 1h) y el historial de la conversación 5 minutos', cuerpo.system[0].cache_control.ttl === '1h' && !cuerpo.messages[cuerpo.messages.length - 1].content[0].cache_control.ttl);
-    // Sonnet: 100×2 + 400×10 + 18000×0,20 + 1500×2,50 = 200 + 4000 + 3600 + 3750 = 11.550 por millón
-    ok('cada respuesta trae lo que gastó: llamadas, tokens y costo en dólares (Sonnet)', r.gasto && r.gasto.llamadas === 1 && r.gasto.salida === 400 && r.gasto.cacheLeida === 18000 && Math.abs(r.gasto.costo - 0.01155) < 1e-9);
-    const g = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
-    cerebro.sumarUso(g, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 18000, cache_creation: { ephemeral_1h_input_tokens: 18000 } }, 'claude-sonnet-5-5');
-    ok('guardar el manual 1 hora cuesta el doble de la entrada (18 mil tokens = $0,072 en Sonnet)', Math.abs(g.costo - 0.072) < 1e-9 && g.cacheEscrita === 18000);
-    const h = { llamadas: 0, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0, costo: 0 };
-    cerebro.sumarUso(h, { input_tokens: 100, output_tokens: 400 }, 'claude-haiku-5-5');
-    ok('con Haiku el mismo trabajo cuesta 20 veces menos', Math.abs(h.costo - (100 * 0.10 + 400 * 0.50) / 1e6) < 1e-12);
-    let n = 0; const fR = async (u, o) => { n++; return { ok: true, status: 200, json: async () => (n === 1 ? { content: [], usage: { input_tokens: 10, output_tokens: 1500 } } : { content: [{ type: 'tool_use', name: 'responder', input: { reply: 'ok', summary: '', handoff: false } }], usage: { input_tokens: 10, output_tokens: 300 } }) }; };
+    ok('la caché automática de OpenAI se contabiliza una sola vez, a su propia tarifa',
+      cuerpo.store === false && r.gasto.llamadas === 1 && r.gasto.entrada === 100 && r.gasto.salida === 400 &&
+      r.gasto.cacheLeida === 18000 && r.gasto.cacheEscrita === 0 && Math.abs(r.gasto.costo - 0.003225) < 1e-9);
+    let n = 0;
+    const fR = async () => {
+      n++;
+      return { ok: true, status: 200, json: async () => n === 1
+        ? { status: 'incomplete', output: [], usage: { input_tokens: 10, output_tokens: 1500 } }
+        : { status: 'completed', output: [hola], usage: { input_tokens: 10, output_tokens: 300 } } };
+    };
     const r2 = await cerebro.pensar({ apiKey: 'x', sistema: 'S', mensajes: [{ autor: 'cliente', texto: 'hola' }], fetchImpl: fR, calidad: 'normal' });
     ok('si hubo reintento, el gasto suma las dos llamadas', r2.gasto.llamadas === 2 && r2.gasto.salida === 1800);
     const idx = require('fs').readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');

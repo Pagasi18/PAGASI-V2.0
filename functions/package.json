@@ -2,7 +2,7 @@
   "name": "pagasi-functions",
   "version": "1.0.0",
   "private": true,
-  "description": "Cobranza por WhatsApp: webhook de Meta, cerebro con Claude y recordatorios (PAGASI 18 y 26)",
+  "description": "Cobranza por WhatsApp: webhook de Meta, cerebro con OpenAI y recordatorios (PAGASI 18 y 26)",
   "main": "index.js",
   "engines": {
     "node": "22"

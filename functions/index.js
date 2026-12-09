@@ -5,7 +5,7 @@
                        POST /aliados: un administrador crea el acceso de un aliado o le cambia la clave.
      recordatoriosWhatsApp  todos los dias 8:30 am (Caracas): las plantillas de cuotas.
    Secretos (firebase functions:secrets:set): WHATSAPP_VERIFY_TOKEN, WHATSAPP_ACCESS_TOKEN,
-   WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, ANTHROPIC_API_KEY; y para los mensajes de
+   WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, OPENAI_API_KEY; y para los mensajes de
    Instagram (ventas, misma app de Meta y mismo webhook): INSTAGRAM_ACCESS_TOKEN, INSTAGRAM_ACCOUNT_ID.
    Las dos companias: la app por defecto es la 26; la 18 se abre con su projectId (la cuenta de
    servicio de las funciones tiene datastore.user en pagasi-v2).                            */
@@ -34,7 +34,7 @@ const VERIFY = defineSecret('WHATSAPP_VERIFY_TOKEN');
 const TOKEN = defineSecret('WHATSAPP_ACCESS_TOKEN');
 const PHONE_ID = defineSecret('WHATSAPP_PHONE_NUMBER_ID');
 const APP_SECRET = defineSecret('WHATSAPP_APP_SECRET');
-const ANTHROPIC = defineSecret('ANTHROPIC_API_KEY');
+const OPENAI = defineSecret('OPENAI_API_KEY');
 const IG_TOKEN = defineSecret('INSTAGRAM_ACCESS_TOKEN');
 const IG_CUENTA = defineSecret('INSTAGRAM_ACCOUNT_ID');
 const PROYECTOS = { '26': 'pagasi26-65ced', '18': 'pagasi-v2' };
@@ -55,13 +55,13 @@ async function cfgAsistente() {
   const c = d.exists ? d.data() : {}, tasa = t && t.exists ? t.data() : {};
   return { tasaEuro: parseFloat(tasa.tasaEuro) || 0, fechaEuro: String(tasa.fechaEuro || tasa.fechaActualizacion || '').slice(0, 10), instrucciones: c.instrucciones || '', instruccionesVentas: c.instruccionesVentas || '', datosPago: c.datosPago || '', datosPago26: c.datosPago26 || '', recordatoriosLista: Array.isArray(c.recordatoriosLista) ? c.recordatoriosLista : undefined, plantillas: c.plantillas || {}, empresaNombre: { '18': 'PAGASI 18', '26': 'PAGASI 26' }, conectado: !!c.conectado, recordatorios: c.recordatorios !== false,
     // Redes sociales (22-oct-2026): donde contesta cada asistente (apagada, el mensaje llega y lo
-    // atiende el equipo) y la calidad de Claude de cada una. Sin escoger, todo encendido y "normal".
+    // atiende el equipo) y la calidad de OpenAI de cada una. Sin escoger, todo encendido y "normal".
     responde: Object.assign({ whatsappCobranza: true, whatsappVentas: true, instagram: true, comentariosIg: true, messenger: true, comentariosFb: true }, c.responde || {}),
     calidad: Object.assign({ cobranza: 'normal', ventas: 'normal' }, c.calidad || {}),
-    // Módulo AI (21-nov-2026): lo más que se puede gastar en Claude por día con las preguntas (dólares)
+    // Módulo AI (21-nov-2026): lo más que se puede gastar en OpenAI por día con las preguntas (dólares)
     // 0 la apaga; sin escoger (o algo que no es número), 10
     topeAIdia: (c.topeAIdia === 0 || c.topeAIdia === '0') ? 0 : (isFinite(+c.topeAIdia) && +c.topeAIdia > 0 ? +c.topeAIdia : 10),
-    // Lista negra → Leer documentos (28-nov-2026): lo más que se puede gastar en Claude por día leyendo documentos
+    // Lista negra → Leer documentos (28-nov-2026): lo más que se puede gastar en OpenAI por día leyendo documentos
     // (dólares). 0 lo apaga; sin escoger, 10. La calidad va en calidad.documentos ('normal' o 'maxima').
     topeDocsDia: (c.topeDocsDia === 0 || c.topeDocsDia === '0') ? 0 : (isFinite(+c.topeDocsDia) && +c.topeDocsDia > 0 ? +c.topeDocsDia : 10),
     // 24-oct-2026: reparto, seguimiento y "Comenta MOTO" se guardan desde la ventana de Paola; sin estas líneas el
@@ -117,7 +117,7 @@ function armarDeps(cfg) {
     return { bytes, mime: String(r.headers.get('content-type') || '').split(';')[0] };
   };
   return { bases, storage: storageDe, bajarUrl, meta: m, metaPara, metaIG: ig, instagramId: configurado(sec(IG_CUENTA)) ? sec(IG_CUENTA) : '', ventas: catalogoVentas, cfg, ahora: () => new Date().toISOString(), hoy: hoyCaracas, log: (q, d) => logger.info(q, d || {}),
-    cerebro: { leerComprobante: async ({ bytes, mime }) => { const r = await cerebro.leerComprobante({ apiKey: sec(ANTHROPIC), bytes, mime }); anotarGasto('cobranza', r && r.gasto); return r; }, pensar: async ({ sistema, mensajes, calidad, area }) => { const r = await cerebro.pensar({ apiKey: sec(ANTHROPIC), sistema, mensajes, calidad }); anotarGasto(area || 'ventas', r && r.gasto); return r; } } };
+    cerebro: { leerComprobante: async ({ bytes, mime }) => { const r = await cerebro.leerComprobante({ apiKey: sec(OPENAI), bytes, mime }); anotarGasto('cobranza', r && r.gasto); return r; }, pensar: async ({ sistema, mensajes, calidad, area }) => { const r = await cerebro.pensar({ apiKey: sec(OPENAI), sistema, mensajes, calidad }); anotarGasto(area || 'ventas', r && r.gasto); return r; } } };
 }
 // Lo que gasta cada asistente por día, en config/asistenteUso de la 26 (23-oct-2026, Adam: "ya nos
 // gastamos $40 en Paola y Patricia, ¿me ayudas a bajar los costos?"): así se ve el costo real en el
@@ -129,7 +129,7 @@ function anotarGasto(area, g) {
   return bases['26'].collection('config').doc('asistenteUso').set({ dias: { [hoyCaracas()]: { [area === 'cobranza' ? 'cobranza' : area === 'ai' ? 'ai' : area === 'documentos' ? 'documentos' : 'ventas']: inc } }, actualizado: new Date().toISOString() }, { merge: true }).catch(e => logger.warn('gasto no anotado', { error: String(e && e.message || e).slice(0, 120) }));
 }
 // El tope diario de la AI (revisión 21-nov-2026): se lleva en uso_ai/{fecha} de la 26, que el navegador
-// no puede leer ni escribir (las Reglas niegan toda colección que no nombran). Antes de llamar a Claude se
+// no puede leer ni escribir (las Reglas niegan toda colección que no nombran). Antes de llamar a OpenAI se
 // APARTA lo más que podría costar la pregunta (así varias a la vez no pasan el tope) y al terminar se
 // devuelve lo apartado y se suma lo que de verdad costó. Si el servidor se cae a mitad, lo apartado queda
 // apartado ese día: falla del lado seguro.
@@ -184,7 +184,7 @@ async function quienEscribe(req) {
 // de Meta (POST) y el token de Firebase del usuario (/equipo).
 // memory 1GiB (antes 512MiB): «Leer documentos» recibe hasta ~16 MB de archivos en un pedido y este mismo
 // servicio atiende los avisos de Meta; con 512 dos lecturas pesadas a la vez lo podían tumbar (revisión 28-nov-2026)
-exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, ANTHROPIC, IG_TOKEN, IG_CUENTA], memory: '1GiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
+exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, OPENAI, IG_TOKEN, IG_CUENTA], memory: '1GiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
   if (req.method === 'GET') {
     const reto = meta.verificacion(req.query, sec(VERIFY));
     if (reto) return res.status(200).send(reto);
@@ -211,7 +211,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
       } catch (e) { logger.error('grupo', e); return res.status(500).json({ error: 'No se pudo calcular: ' + String(e && e.message || e).slice(0, 160) }); }
     }
     // AI (21-nov-2026): las preguntas de los administradores sobre los datos de las dos compañías.
-    // Claude escoge las consultas (functions/lib/ai-consultas.js) y explica lo que dan. Solo lee.
+    // OpenAI escoge las consultas (functions/lib/ai-consultas.js) y explica lo que dan. Solo lee.
     if ((req.body || {}).accion === 'preguntaAI') {
       if (!ai.puedeUsar(quien)) return res.status(403).json({ error: 'No tienes acceso a la AI', codigo: 'permiso' });
       if (!ai.tope(quien.uid)) return res.status(429).json({ error: 'Muchas preguntas seguidas: espera unos minutos.', codigo: 'tope' });
@@ -225,7 +225,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         const apartado0 = await reservarAI(dia, cfg.topeAIdia, reservaQ, minimoQ);
         if (!apartado0.aparta) return res.status(429).json({ error: ai.MENSAJES[apartado0.motivo], codigo: apartado0.motivo });
         reserva = apartado0.aparta;
-        const r = await ai.preguntar({ apiKey: sec(ANTHROPIC), datos: () => aiConsultas.cargar(bases, dia), datosEquipo: () => aiConsultas.cargarEquipo(bases, dia), esAdmin: !!quien.admin, hoy: dia, ahora: new Date(), calidad: cfg.calidad.ai, plazo: tEntrada + ai.PLAZO_MS, presupuesto: reserva, recorte: apartado0.recorte },
+        const r = await ai.preguntar({ apiKey: sec(OPENAI), datos: () => aiConsultas.cargar(bases, dia), datosEquipo: () => aiConsultas.cargarEquipo(bases, dia), esAdmin: !!quien.admin, hoy: dia, ahora: new Date(), calidad: cfg.calidad.ai, plazo: tEntrada + ai.PLAZO_MS, presupuesto: reserva, recorte: apartado0.recorte },
           { pregunta: (req.body || {}).pregunta, historial: (req.body || {}).historial });
         const apartado = reserva; reserva = 0;
         await cerrarGastoAI(dia, apartado, r.gasto);       // antes de responder: después Cloud Run congela lo pendiente
@@ -237,10 +237,10 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         if (reserva || (e.gasto && e.gasto.llamadas)) await cerrarGastoAI(dia, reserva, e.gasto);
         reserva = 0;
         logger.warn('ai-fallo', { codigo: cod, ms: Date.now() - t0, error: String(e && e.message || e).slice(0, 160) });
-        return res.status(cod === 'entrada' ? 400 : ['clave', 'saldo', 'ocupado', 'tiempo', 'red', 'apagada'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (ai.MENSAJES[cod] || ai.MENSAJES.error), codigo: cod });
+        return res.status(cod === 'entrada' ? 400 : ['clave', 'permisosAPI', 'saldo', 'ocupado', 'tiempo', 'red', 'apagada'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (ai.MENSAJES[cod] || ai.MENSAJES.error), codigo: cod });
       }
     }
-    // Lista negra → Leer documentos (28-nov-2026, lo pidió Luis Márquez): Claude lee los papeles del cliente
+    // Lista negra → Leer documentos (28-nov-2026, lo pidió Luis Márquez): OpenAI lee los papeles del cliente
     // (PDF o fotos) y devuelve los datos de la ficha. Solo Verificación (permiso «Lista negra») y administradores.
     // No se guarda nada: ni los archivos ni lo leído; en el registro solo van cuentas (sin nombres ni cédulas).
     if ((req.body || {}).accion === 'leerDocumentos') {
@@ -258,7 +258,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         const apartado0 = await reservarAI(dia, cfg.topeDocsDia, reservaQ, reservaQ, 'uso_docs');
         if (!apartado0.aparta) return res.status(429).json({ error: expediente.MENSAJES[apartado0.motivo], codigo: apartado0.motivo });
         reserva = apartado0.aparta;
-        const r = await expediente.leer({ apiKey: sec(ANTHROPIC), calidad, plazo: tEntrada + expediente.PLAZO_MS, hoy: dia }, prep);
+        const r = await expediente.leer({ apiKey: sec(OPENAI), calidad, plazo: tEntrada + expediente.PLAZO_MS, hoy: dia }, prep);
         const apartado = reserva; reserva = 0;
         await cerrarGastoAI(dia, apartado, r.gasto, 'uso_docs', 'documentos');       // antes de responder: después Cloud Run congela lo pendiente
         const costo = Math.round((r.gasto.costo || 0) * 10000) / 10000;
@@ -270,7 +270,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', sec
         reserva = 0;
         // un error de entrada trae el nombre del archivo (que suele ser el del cliente): al registro va solo el código
         logger.warn('documentos-fallo', { codigo: cod, ms: Date.now() - t0, error: cod === 'entrada' ? '' : String(e && e.message || e).slice(0, 160) });
-        return res.status(cod === 'entrada' ? 400 : cod === 'grande' ? 413 : ['clave', 'saldo', 'ocupado', 'tiempo', 'red'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (expediente.MENSAJES[cod] || expediente.MENSAJES.error), codigo: cod });
+        return res.status(cod === 'entrada' ? 400 : cod === 'grande' ? 413 : ['clave', 'permisosAPI', 'saldo', 'ocupado', 'tiempo', 'red'].includes(cod) ? 503 : 500).json({ error: cod === 'entrada' ? e.message : (expediente.MENSAJES[cod] || expediente.MENSAJES.error), codigo: cod });
       }
     }
     if ((req.body || {}).accion === 'vendedor') {

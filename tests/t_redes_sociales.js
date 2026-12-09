@@ -128,9 +128,9 @@ let v = els['mbd'].innerHTML;
 ok('la ventana de Paola se abre con su nombre', els['mtt'].textContent === 'Paola de Pagasi' && els['ov'].style.display === 'flex' && /Hoy contestó en/.test(els['msb'].textContent));
 ok('Dónde responde Paola: Instagram, WhatsApp ventas, comentarios de Instagram, y Messenger y comentarios de Facebook sin conectar', /Dónde responde Paola/.test(v) && (v.match(/class="rs-sw" data-canal=/g) || []).length === 5 && (v.match(/sin conectar/g) || []).length === 2);
 ok('...con los comentarios de Instagram apagados como estaban guardados', /data-canal="comentariosIg">/.test(v) && /data-canal="instagram" checked>/.test(v));
-ok('la calidad: Económica, Normal y Máxima con lo que cuesta, y marcada la que se escogió', /Económica[\s\S]*Normal[\s\S]*Máxima/.test(v) && /\$75–160 al mes/.test(v) && /class="rs-q on"><input type="radio" name="rs-calidad" value="economica" checked/.test(v));
+ok('la calidad: Económica, Normal y Máxima con lo que cuesta, y marcada la que se escogió', /Económica[\s\S]*Normal[\s\S]*Máxima/.test(v) && /\$0,75 \/ \$4,50/.test(v) && /GPT-5\.4 mini/.test(v) && /class="rs-q on"><input type="radio" name="rs-calidad" value="economica" checked/.test(v));
 ok('lo que Paola debe saber trae lo que ya estaba escrito', /Lo que Paola debe saber/.test(v) && /Casco gratis esta semana/.test(v));
-ok('la conexión: Meta, Instagram, WhatsApp, Messenger y Claude', /Meta \(la app de Pagasi\)/.test(v) && /Instagram @pagasi.io/.test(v) && /Claude \(la inteligencia de Paola\)/.test(v) && /Messenger<\/span>/.test(v));
+ok('la conexión: Meta, Instagram, WhatsApp, Messenger y OpenAI', /Meta \(la app de Pagasi\)/.test(v) && /Instagram @pagasi.io/.test(v) && /OpenAI \(la inteligencia de Paola\)/.test(v) && /Messenger<\/span>/.test(v));
 ok('el administrador ve Guardar', /saveM\(\)">Guardar/.test(els['mft'].innerHTML));
 ctx.rsAsistente('cobranza'); v = els['mbd'].innerHTML;
 ok('la de Patricia: WhatsApp y los recordatorios de las 8:30, con el aviso de que salen a clientes de verdad', els['mtt'].textContent === 'Patricia de Pagasi' && /data-canal="recordatorios"/.test(v) && /clientes de verdad/.test(v) && /Cómo pagar/.test(v));
@@ -211,7 +211,7 @@ ok('un mensaje del 21-oct a las 11:21 pm sale "21 oct 23:21" (no "22 oct")', ctx
   ctx._rsVista = 'bandeja';
 }
 
-// ── 11. El gasto real en Claude (23-oct-2026) ──
+// ── 11. El gasto real en OpenAI (23-oct-2026) ──
 {
   const hoyL = ctx._waFechaLocal(new Date()), ay = ctx._waFechaLocal(new Date(Date.now() - 86400000));
   const uso = { dias: { [hoyL]: { ventas: { costo: 3.2, llamadas: 400 }, cobranza: { costo: 0.1, llamadas: 20 } }, [ay]: { ventas: { costo: 7.5, llamadas: 450 } } } };
@@ -221,7 +221,7 @@ ok('un mensaje del 21-oct a las 11:21 pm sale "21 oct 23:21" (no "22 oct")', ctx
   ok('Patricia ve solo lo suyo', /\$0\.10/.test(ctx._rsGastoHtml(uso, 'cobranza')) && !/\$3\.20/.test(ctx._rsGastoHtml(uso, 'cobranza')));
   ok('sin datos todavía, lo dice', /se empezó a anotar/.test(ctx._rsGastoHtml(null, 'ventas')));
   ctx._rsUso = uso; ctx._rsMetDias = 7;
-  ok('Métricas de Redes trae la tarjeta "Gasto en Claude"', /Gasto en Claude<\/div><div class="v">\$11<\/div>/.test(ctx._rsMetricasHtml()) && /Paola \$11 · Patricia \$0\.10/.test(ctx._rsMetricasHtml()));
+  ok('Métricas de Redes trae la tarjeta "Gasto en IA"', /Gasto en IA<\/div><div class="v">\$11<\/div>/.test(ctx._rsMetricasHtml()) && /Paola \$11 · Patricia \$0\.10/.test(ctx._rsMetricasHtml()));
 }
 
 console.log(''); console.log(pass + ' pruebas OK, ' + fail + ' fallas'); if (fail) process.exitCode = 1;

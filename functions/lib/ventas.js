@@ -173,7 +173,7 @@ PROCESO:
     : `LA PERSONA: escribe desde Instagram${usuario ? ' como @' + usuario : ''}${nombrePerfil ? ' (' + nombrePerfil + ')' : ''}. No sabes si es cliente; no la trates como deudora.`);
   const extra = catalogoDeVendidas(sedes, motos, cond);
   L.push(cat.cuantas ? `CATÁLOGO VIGENTE (${cat.cuantas} modelos; cuotas al ${c.inicialMin}% de inicial y ${cat.meses} meses, redondeadas hacia arriba como en la web):\n${cat.texto}${extra ? '\n' + extra : ''}` : (extra ? 'CATÁLOGO VIGENTE:\n' + extra : 'CATÁLOGO: no hay modelos cargados ahora mismo. No des precios; pregunta qué moto busca y anótalo como lead; le confirmas el precio por este chat.'));
-  // Lo que cambia por conversación va al final, después de la marca (la parte fija se guarda en Anthropic)
+  // Lo que cambia por conversación va al final, después de la marca (la parte fija se guarda en OpenAI)
   L.push(MARCA, persona);
   return L.join('\n\n');
 }

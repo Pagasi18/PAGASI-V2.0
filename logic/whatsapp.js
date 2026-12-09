@@ -181,7 +181,7 @@ function waDemoInstagram(){
     noLeidos: 1, ultimoMensaje: _waRoot._waMsgs[ig][3].texto, ultimoMensajeHora: hIg, ultimoEntranteHora: _waAhoraMenos(26), demo: true });
   return _waRoot._waConvs;
 }
-// El asistente de muestra: unas pocas reglas, para ver el flujo sin Meta ni Claude
+// El asistente de muestra: unas pocas reglas, para ver el flujo sin Meta ni OpenAI
 function waDemoResponder(conv, texto){
   var t = String(texto || '').toLowerCase(), nom = _waNombrePila(conv.nombre);
   if(/pagu[eé]|comprobante|transfer|listo/.test(t)) return { texto: '¡Gracias, ' + nom + '! Si me mandas la foto del comprobante lo paso al equipo para confirmarlo.', atencion: '' };

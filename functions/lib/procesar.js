@@ -15,7 +15,7 @@ const ventas = require('./ventas');
 
 const EMPRESAS = ['26', '18'];
 const CORTESIA = 'Disculpa, en este momento no puedo responderte bien. Un asesor de Pagasi te escribe en breve por aquí mismo.';
-// Si el cerebro sigue caido (p. ej. sin saldo en Anthropic), la disculpa se manda UNA vez por
+// Si el cerebro sigue caido (p. ej. sin saldo en OpenAI), la disculpa se manda UNA vez por
 // conversacion: si el ultimo mensaje del asistente ya fue la disculpa hace menos de 12 h, no se
 // repite (19-oct-2026: una persona recibio cuatro seguidas). La conversacion queda en atencion 'error'.
 function yaDisculpado(historial, ahora) {
@@ -153,7 +153,7 @@ function emisor(deps, canal, conv) {
 function destino(conv) { return canalDe(conv) === 'instagram' ? conv.igsid : conv.telE164; }
 
 // Redes sociales (22-oct-2026): cada asistente se puede apagar por canal. Apagada, el mensaje igual
-// llega al panel (con sus no leidos) y lo responde el equipo. La calidad escoge el modelo de Claude.
+// llega al panel (con sus no leidos) y lo responde el equipo. La calidad escoge el modelo de OpenAI.
 function responde(deps, donde) { const r = deps.cfg && deps.cfg.responde; return !r || r[donde] !== false; }
 function calidadDe(deps, area) { const c = deps.cfg && deps.cfg.calidad; return (c && c[area]) || 'normal'; }
 
@@ -645,7 +645,7 @@ async function abrirPrivado(deps, c, texto, extra, extraNueva) {
 // ── "Comenta MOTO" (Adam, 24-oct-2026: "vamos a hacer esto") ──
 // En las publicaciones se pide comentar una palabra (MOTO). A quien la comenta, Paola le escribe por privado con el
 // precio de contado, la inicial y la cuota de la moto de esa publicación (el modelo sale del texto de la publicación
-// y los números del catálogo, con la fórmula de pagasi.io) y le contesta corto en público. No pasa por Claude: es
+// y los números del catálogo, con la fórmula de pagasi.io) y le contesta corto en público. No pasa por OpenAI: es
 // al instante y no cuesta. Si la persona responde el DM, sigue Paola como en cualquier conversación.
 // Interruptor y palabras: config/asistente.comentaMoto { activo, palabras } (ventana de Paola).
 const COMENTA_PALABRAS = ['moto'];

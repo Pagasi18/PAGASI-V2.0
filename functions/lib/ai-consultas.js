@@ -521,7 +521,7 @@ function validarGraficos(lista) {
   return { graficos, errores };
 }
 
-// ── Las herramientas como las ve Claude ──
+// ── Las herramientas como las ve OpenAI ──
 const EMPRESA = { type: 'string', enum: ['ambas', '18', '26'], description: 'ambas (por defecto), 18 (PAGASI 18) o 26 (PAGASI 26)' };
 const FECHA = d => ({ type: 'string', description: d + ' (AAAA-MM-DD, hora de Venezuela)' });
 const ORDEN = { type: 'string', enum: ['mayor', 'menor', 'cronologico'], description: 'mayor primero, menor primero o en orden de fecha/hora. Si no se dice: en orden de fecha al agrupar por día, semana, quincena o mes (y por hora o día de la semana sin «limite»); en los demás casos, mayor primero' };

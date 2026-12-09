@@ -65,7 +65,7 @@ function armar(ctx) {
   if (instrucciones && String(instrucciones).trim()) L.push('INSTRUCCIONES DEL EQUIPO DE PAGASI (mandan sobre el resto):\n' + String(instrucciones).trim());
   L.push(REGLA_BOLIVARES);
   L.push('CÓMO SE PAGA (dáselo tal cual cuando pregunte):\n' + (datosPago && String(datosPago).trim() ? String(datosPago).trim() : 'Pide los datos de pago a tu asesor de Pagasi por este mismo chat; una persona te los confirma.'));
-  L.push(MARCA);   // lo de arriba es fijo (se guarda en Anthropic); lo de abajo es de este cliente
+  L.push(MARCA);   // lo de arriba es fijo (se guarda en OpenAI); lo de abajo es de este cliente
   if (!cliente) {
     L.push(`EL CONTACTO: el número no está registrado como cliente de Pagasi${nombrePerfil ? ' (en WhatsApp se llama ' + nombrePerfil + ')' : ''}. No des ninguna cifra. Este WhatsApp es solo de cobranza. Si dice que tiene un crédito, pídele su nombre completo y su cédula y marca handoff para que una persona lo ubique (puede haber registrado otro teléfono). Si quiere comprar una moto o pregunta precios, dile que escriba a Pagasi por Instagram, @pagasi.io, o que vea pagasi.io; eso no necesita handoff.`);
     return L.join('\n\n');
