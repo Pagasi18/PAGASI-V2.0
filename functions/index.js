@@ -180,11 +180,11 @@ async function quienEscribe(req) {
   return null;
 }
 
-// invoker 'public': Meta y el panel llaman sin credenciales de Google; la seguridad es la firma
-// de Meta (POST) y el token de Firebase del usuario (/equipo).
+// El API Gateway es el único invocador de Cloud Run. Aquí se valida la firma de Meta
+// o el token de Firebase del usuario según la ruta.
 // memory 1GiB (antes 512MiB): «Leer documentos» recibe hasta ~16 MB de archivos en un pedido y este mismo
 // servicio atiende los avisos de Meta; con 512 dos lecturas pesadas a la vez lo podían tumbar (revisión 28-nov-2026)
-exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: 'public', secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, OPENAI, IG_TOKEN, IG_CUENTA], memory: '1GiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
+exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gateway@pagasi26-65ced.iam.gserviceaccount.com'], secrets: [VERIFY, TOKEN, PHONE_ID, APP_SECRET, OPENAI, IG_TOKEN, IG_CUENTA], memory: '1GiB', timeoutSeconds: 120, cors: true }, async (req, res) => {
   if (req.method === 'GET') {
     const reto = meta.verificacion(req.query, sec(VERIFY));
     if (reto) return res.status(200).send(reto);
