@@ -968,6 +968,7 @@ function _qbEstado(){
   if(!S.qbPeriodo){ var d = new Date(); S.qbPeriodo = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
   if(!S.qbCorte) S.qbCorte = _qbFinMesAnterior(S.qbPeriodo);
   if(!S.qbVista || !QB_ARCHIVOS[S.qbVista]) S.qbVista = 'facturas';
+  if(typeof CV18 !== 'undefined' && CV18.activo(S.qbPeriodo) && S.qbVista === 'contado') S.qbVista = 'facturas';
   return { periodo: S.qbPeriodo, corte: S.qbCorte, vista: S.qbVista, q: S.qbQ || '', modo: S.qbModo === 'nuevo' ? 'nuevo' : 'todo' };
 }
 function _qbCalcular(){
@@ -1034,6 +1035,7 @@ function _qbListaHtml(titulo, items){
 
 function _qbCuerpoHtml(D){
   D = D || _qbCalcular();
+  if(typeof CV18 !== 'undefined' && CV18.activo(D.st.periodo) && (D.st.vista === 'facturas' || D.st.vista === 'contado')) return CV18UI.panel(D.st.periodo);
   var tipo = D.st.vista, A = QB_ARCHIVOS[tipo], V = _qbVer(D, tipo);
   var estadoHtml = function(e){ var mal = /^(REVISAR|AVISO)/.test(e); return '<b style="color:' + (mal ? (e === 'AVISO' ? 'var(--amber)' : 'var(--red)') : 'var(--ink)') + '">' + _lbEsc(e) + '</b>'; };
   var controles = '<table style="width:100%;border-collapse:collapse;font-size:11.5px"><thead><tr><th style="padding:7px 8px;border:1px solid var(--rim);background:var(--gs);font-size:10px;text-align:left">Control</th><th style="padding:7px 8px;border:1px solid var(--rim);background:var(--gs);font-size:10px;text-align:right">Resultado</th></tr></thead><tbody>'
@@ -1095,18 +1097,27 @@ function _renderQuickBooks(){
   _qbCargarDescargas();   // la primera vez lee config/quickbooks y repinta cuando llega
   _qbCargarNros();        // y los números de factura correlativos (solo PAGASI 26)
   var st = _qbEstado(), emp = (typeof getEmpresa === 'function' ? getEmpresa() : {}) || {};
+  if(typeof CV18 !== 'undefined' && CV18.activo(st.periodo) && st.vista === 'facturas'){
+    var accesos = ['clientes','servicios','facturas','proveedores','compras'].map(function(t){
+      return '<button class="btn ' + (t === 'facturas' ? 'btn-p' : 'btn-g') + ' btn-sm" onclick="qbVista(\'' + t + '\')">' + QB_ARCHIVOS[t].n + ' · ' + _lbEsc(QB_ARCHIVOS[t].titulo) + '</button>';
+    }).join('');
+    return '<div id="qb-panel"><div class="card"><div class="ct">Exportar a QuickBooks</div><p>Ventas: mismo precierre en bolívares que el Libro de Ventas.</p>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + accesos + '</div></div>' + CV18UI.panel(st.periodo) + '</div>';
+  }
   var D = _qbCalcular();
   var descargas = QB_ORDEN.map(function(t){
     var r = _qbUltimaDelArchivo(D, t);
     return '<tr><td style="padding:5px 8px;border-bottom:1px solid var(--rim2);white-space:nowrap;font-weight:700">' + QB_ARCHIVOS[t].n + ' · ' + _lbEsc(QB_ARCHIVOS[t].titulo) + '</td><td style="padding:5px 8px;border-bottom:1px solid var(--rim2);color:' + (r ? 'var(--ink2)' : 'var(--ink3)') + '">' + _qbSello(r) + ' ' + _lbEsc(_qbDescargaTexto(r)) + '</td></tr>';
   }).join('');
   var admin = typeof isAdminUser === 'function' && isAdminUser();
-  var chips = QB_ORDEN.map(function(t){
+  var cv18 = typeof CV18 !== 'undefined' && CV18.activo(st.periodo) ? CV18.leer(st.periodo) : null;
+  var chips = QB_ORDEN.filter(function(t){ return !cv18 || t !== 'contado'; }).map(function(t){
     var A = QB_ARCHIVOS[t], n = t === 'facturas' ? D.facturas.docs.length : (t === 'contado' ? D.facturas.contado.length : (t === 'compras' ? D.compras.bills.length : D.filas[t].length)), act = st.vista === t;
+    if(cv18 && t === 'facturas') n = cv18.registro ? cv18.registro.datos.totales.documentos : 'precierre';
     return '<button class="btn ' + (act ? 'btn-p' : 'btn-g') + ' btn-sm" style="padding:6px 11px" onclick="qbVista(\'' + t + '\')">' + A.n + ' · ' + _lbEsc(A.titulo) + ' <span style="opacity:.75">(' + n + ')</span></button>';
   }).join('');
   return '<div id="qb-panel"><div class="card" style="margin-bottom:14px">'
-    + '<div class="ch" style="flex-wrap:wrap;gap:10px"><div><div class="ct">Exportar a QuickBooks</div><div class="cs">Las plantillas de importación del contador, llenas con los datos del sistema · cifras en dólares (USD)</div></div>'
+    + '<div class="ch" style="flex-wrap:wrap;gap:10px"><div><div class="ct">Exportar a QuickBooks</div><div class="cs">' + (cv18 ? 'Ventas del precierre en bolívares (VES). Las demás plantillas conservan sus monedas originales.' : 'Las plantillas de importación del contador, llenas con los datos del sistema · cifras en dólares (USD)') + '</div></div>'
     +   '<div style="display:flex;gap:6px;margin-left:auto"><button class="btn btn-p btn-sm" onclick="qbDescargarTodo()">⬇ Descargar los 6 archivos</button></div></div>'
     + '<div style="display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:12px;margin:2px 0 12px;padding:10px 12px;background:var(--gs);border-radius:9px">'
     +   '<span style="color:var(--ink3)">Empresa</span><b>' + _lbEsc(emp.nombre || '') + '</b>'
@@ -1263,6 +1274,10 @@ function qbZipFacturasProveedor(D){
 
 function qbExportar(tipo, formato, D){
   D = D || _qbCalcular();
+  if(typeof CV18 !== 'undefined' && CV18.activo(D.st.periodo) && (tipo === 'facturas' || tipo === 'contado')){
+    if(tipo === 'contado'){ toast('Las ventas del precierre de 18 están reunidas en el archivo 03. No se exporta un 04 duplicado.','info'); return; }
+    return CV18UI.exportar(formato === 'pdf' ? 'pdf' : 'quickbooks',D.st.periodo);
+  }
   var A = QB_ARCHIVOS[tipo], V = _qbVer(D, tipo), nombre = _qbNombreArchivo(tipo, D.st);
   if(formato !== 'pdf' && (tipo === 'facturas' || tipo === 'contado') && qbCorrelativoActivo()){
     var sinN = _qbNros ? (tipo === 'facturas' ? D.facturas.docs : D.facturas.contado).filter(function(d){ return d.sinNumero; }).length : -1;

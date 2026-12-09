@@ -2639,6 +2639,77 @@ DB.delRecurso = function(id){ if(!db)return Promise.resolve(false); return _dbSi
 DB.getRecursos = function(){ if(!db) return Promise.resolve([]); return db.collection('recursos').get().then(function(s){return s.docs.map(function(d){return Object.assign({id:d.id},d.data());});}); };
 // Registro de descargas de Exportar a QuickBooks (config/quickbooks, 2-nov-2026): cuándo se bajó cada archivo y hasta dónde
 DB.getQuickbooks = function(){ if(!db) return Promise.resolve(null); return db.collection('config').doc('quickbooks').get().then(function(d){ return d.exists ? d.data() : null; }); };   // si falla, rechaza: la pantalla avisa y reintenta
+// Precierres de ventas de 18: cabecera pequeña y contenido fragmentado, porque un
+// mes completo puede superar 1 MiB. Cada revisión se publica en UNA transacción.
+DB.getPrecierreVentas18 = async function(periodo){
+  if(!db) throw new Error('Sin conexión con la base de datos.');
+  var ref = db.collection('precierresVentas18').doc(periodo), h = await ref.get({source:'server'});
+  if(!h.exists) return null;
+  var cab = h.data(), partes = await Promise.all(Array.from({length:cab.partes},function(_,i){
+    return ref.collection('partes').doc(cab.revision + '-' + i).get({source:'server'});
+  }));
+  if(partes.some(function(d){ return !d.exists; })) throw new Error('El precierre está incompleto; no se mostrarán cifras parciales.');
+  var datos = JSON.parse(partes.map(function(d){ return d.data().contenido; }).join(''));
+  var numeros = await ref.collection('numeros').get({source:'server'});
+  numeros.docs.forEach(function(n){
+    var d = datos.documentos.find(function(x){ return x.id === n.id; });
+    if(d){ var v = n.data(); d.numero = v.numero; d.control = v.control; }
+  });
+  var verificacion = await ref.get({source:'server'});
+  if(!verificacion.exists || verificacion.data().revision !== cab.revision || verificacion.data().numeradas !== cab.numeradas)
+    throw new Error('El precierre cambió durante la consulta. Actualiza la lectura.');
+  return {cabecera:cab,datos:datos};
+};
+DB.getPrecierresVentas18Anteriores = async function(periodo){
+  if(!db) throw new Error('Sin conexión con la base de datos.');
+  var s = await db.collection('precierresVentas18').where('periodo','<',periodo).get({source:'server'});
+  return Promise.all(s.docs.map(function(d){ return DB.getPrecierreVentas18(d.id); }));
+};
+DB.guardarPrecierreVentas18 = function(datos, revisionEsperada, motivo){
+  if(!db) return Promise.reject(new Error('Sin conexión con la base de datos.'));
+  if(!FIREBASE_CONFIG || FIREBASE_CONFIG.projectId !== 'pagasi-v2' || datos.proyecto !== 'pagasi-v2') return Promise.reject(new Error('Este cierre corresponde solo a PAGASI 18.'));
+  var texto = JSON.stringify(datos), partes = [], desde = 0;
+  while(desde < texto.length){
+    var fin = Math.min(desde + 100000,texto.length), codigo = texto.charCodeAt(fin-1);
+    if(codigo >= 0xD800 && codigo <= 0xDBFF) fin--;
+    partes.push(texto.slice(desde,fin)); desde = fin;
+  }
+  if(partes.length > 100) return Promise.reject(new Error('El período es demasiado grande para un solo precierre.'));
+  var ref = db.collection('precierresVentas18').doc(datos.periodo);
+  return db.runTransaction(async function(tx){
+    var actual = await tx.get(ref), anterior = actual.exists ? actual.data() : null;
+    if((anterior ? anterior.revision : 0) !== revisionEsperada) throw new Error('Otra persona cambió el precierre. Actualiza y revísalo de nuevo.');
+    if(anterior && anterior.estado !== 'precierre') throw new Error('El período ya fue cerrado definitivamente.');
+    if(anterior && anterior.numeradas > 0) throw new Error('Ya hay facturas vinculadas: no se puede recalcular este precierre.');
+    var revision = revisionEsperada + 1, usuario = firebase.auth().currentUser;
+    var cab = {periodo:datos.periodo,estado:'precierre',revision:revision,partes:partes.length,
+      en:firebase.firestore.FieldValue.serverTimestamp(),uid:usuario.uid,
+      por:(S.currentUser && (S.currentUser.nombre || S.currentUser.email)) || '',
+      motivo:String(motivo || '').trim(),totales:datos.totales,version:1,numeradas:0};
+    tx.set(ref,cab);
+    tx.set(ref.collection('historial').doc(String(revision)),cab);
+    partes.forEach(function(p,i){ tx.set(ref.collection('partes').doc(revision + '-' + i),{revision:revision,indice:i,contenido:p}); });
+  });
+};
+DB.vincularFacturaVentas18 = async function(periodo, id, numero, control){
+  if(!db) throw new Error('Sin conexión con la base de datos.');
+  if(!/^\d{1,10}$/.test(numero) || !(Number(numero) > 0) || !String(control).trim()) throw new Error('Escribe número fiscal y control válidos.');
+  var guardado = await DB.getPrecierreVentas18(periodo), d = guardado && guardado.datos.documentos.find(function(x){ return x.id === id; });
+  if(!d || guardado.cabecera.estado !== 'precierre') throw new Error('No se encontró la operación pendiente.');
+  numero = numero.padStart(10,'0');
+  var ref = db.collection('precierresVentas18').doc(periodo), nref = ref.collection('numeros').doc(id);
+  var unico = db.collection('numeracionVentas18').doc(numero);
+  return db.runTransaction(async function(tx){
+    var hs = await tx.get(ref), ns = await tx.get(nref), us = await tx.get(unico);
+    if(!hs.exists || hs.data().revision !== guardado.cabecera.revision) throw new Error('El precierre cambió. Actualiza antes de vincular.');
+    if(ns.exists || us.exists) throw new Error('La operación o el número fiscal ya están vinculados.');
+    var v = {periodo:periodo,operacion:id,numero:numero,control:String(control).trim(),revision:hs.data().revision,
+      en:firebase.firestore.FieldValue.serverTimestamp(),uid:firebase.auth().currentUser.uid};
+    tx.set(nref,v); tx.set(unico,v);
+    var cantidad = (hs.data().numeradas || 0) + 1;
+    tx.update(ref,{numeradas:cantidad,ultimaNumerada:id,estado:cantidad === hs.data().totales.documentos ? 'cerrado' : 'precierre'});
+  });
+};
 // Campo por campo y con merge: dos personas con la pestaña abierta no se pisan el registro. clave vacía = descarga con
 // búsqueda (parcial): va al historial, pero no cuenta como última descarga
 DB.borrarDescargasQuickbooks = function(){ if(!db) return Promise.resolve(false); return _dbSilent(function(){ return db.collection('config').doc('quickbooks').set({ porClave: {}, porArchivo: {}, historial: [], reiniciadoEn: new Date().toISOString(), reiniciadoPor: (S.currentUser && S.currentUser.nombre) || '' }); }); };

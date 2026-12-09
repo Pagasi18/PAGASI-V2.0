@@ -431,7 +431,10 @@ var EnsayoImprenta18 = (function(){
       '<div id="ensayo-imprenta-18-tabla">' + tabla() + '</div></section>';
   }
 
-  return { calcular:calcular, renderizar:renderizar, previsualizar:previsualizar,
+  // El precierre comparte estas funciones puras con el ensayo; no altera el ledger ni reserva números.
+  return { calcular:calcular, creditoPorCuota:_qbCreditoPorCuota, documentoGrupo:_qbDocGrupo,
+    fechaEmision:imprentaFechaEmision, primeraFecha:imprentaPrimeraFecha, hoy:hoyCaracas,
+    renderizar:renderizar, previsualizar:previsualizar,
     buscar:buscar, conexion:conexion, totales:totales, minimizar:minimizar,
     ver:() => previsualizar(), estado:() => consultaDocumento('estado'), pdf:() => consultaDocumento('pdf'),
     filtrar:function(v){ soloCruces = v; pagina = 0; pintarTabla(); },

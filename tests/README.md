@@ -17,6 +17,19 @@ node tests/t_cobranza.js   # una sola
 
 Una prueba que falla imprime `FALLA ...` y el corredor termina con código 1.
 
+## Precierre de ventas de PAGASI 18
+
+`node tests/t_precierre_ventas18.js` verifica agrupación, abonos entre meses,
+tasas de emisión y coincidencia al centavo entre el libro y QuickBooks.
+`tests/reglas/t_reglas_precierre_ventas18.js` usa el emulador oficial para probar
+el bloqueo de usuarios, las revisiones administrativas y la numeración inmutable.
+Está incluido en el workflow de pruebas de reglas y admite `PAGASI_EMULADOR_PUERTO`.
+
+Con Playwright, `node tests/precierre-ventas18-navegador.cjs` recorre el precierre
+en móvil y escritorio con datos ficticios y bloquea las conexiones a producción.
+Los precierres reales solo se guardan mediante confirmación en Reportes. Estas
+pruebas no numeran, no emiten facturas y no cierran ningún mes real.
+
 ## Ventas móviles en un navegador real
 
 Con Playwright instalado y Google Chrome disponible:

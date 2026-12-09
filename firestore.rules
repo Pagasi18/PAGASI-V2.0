@@ -445,8 +445,21 @@ service cloud.firestore {
                                     allow update: if esInterno() || (esVendConc() && deMiSede() && nuevoDeMiSede()
                                                       && resource.data.estado == 'pendiente_revision' && request.resource.data.estado == 'pendiente_revision');
                                     allow delete: if esAdmin(); }
-    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred); allow create: if esInterno();
-                                    allow update: if esInterno() && (!cambiaAnulacion() || puedeAnular()) && (!cambiaDineroPago() || esAdmin());
+    // Un precierre bloquea movimientos de usuarios en el período, incluso desde
+    // consola. Administración conserva la vía de configuración; el reporte no
+    // cambia hasta publicar otra revisión inmutable con motivo e historial.
+    function ventas18Bloqueadas(d) {
+      let fecha = d.get('fecha', '');
+      let trozos = fecha is string ? fecha.split('-') : [];
+      let mes = trozos.size() >= 2 ? trozos[0] + '-' + trozos[1] : '';
+      return mes.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+        && exists(/databases/$(database)/documents/precierresVentas18/$(mes));
+    }
+    function ventas18Editables(d) { return esAdmin() || !ventas18Bloqueadas(d); }
+    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred);
+                                    allow create: if esInterno() && ventas18Editables(request.resource.data);
+                                    allow update: if esInterno() && ventas18Editables(resource.data) && ventas18Editables(request.resource.data)
+                                      && (!cambiaAnulacion() || puedeAnular()) && (!cambiaDineroPago() || esAdmin());
                                     allow delete: if esAdmin(); }
     // Borrar o restaurar una moto mueve su compra: mismo permiso que anular un gasto
     match /motos/{id}             { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede()));
@@ -456,6 +469,70 @@ service cloud.firestore {
                                                    || (esVendConc() && deMiSede() && nuevoDeMiSede() && !cambiaAnulacion());
                                     allow delete: if esAdmin(); }
     match /facturas/{id}          { allow read, create, update: if esInterno(); allow delete: if esAdmin(); }
+    // Ventas 18: cada versión del precierre y su historial se publican juntos.
+    // Los fragmentos son create-only; nadie (tampoco un administrador) borra o
+    // reescribe una revisión anterior. Una revisión nueva requiere cero facturas vinculadas.
+    function ventas18PuedeCerrar() { return esAdmin() || (esInterno() && permiso('conta')); }
+    function ventas18Cabecera(p) {
+      let d = request.resource.data;
+      return p.matches('[0-9]{4}-(0[1-9]|1[0-2])') && p >= '2026-10'
+        && d.periodo == p && d.estado == 'precierre' && d.version == 1 && d.numeradas == 0
+        && d.en == request.time && d.uid == request.auth.uid
+        && d.revision is int && d.partes is int && d.partes > 0 && d.partes <= 100
+        && d.motivo is string && d.motivo.size() >= 10
+        && d.totales.documentos is int && d.totales.documentos > 0
+        && getAfter(/databases/$(database)/documents/precierresVentas18/$(p)/historial/$(string(d.revision))).data == d;
+    }
+    match /precierresVentas18/{periodo} {
+      allow read: if esInterno();
+      allow create: if ventas18PuedeCerrar() && ventas18Cabecera(periodo) && request.resource.data.revision == 1;
+      allow update: if (esAdmin() && resource.data.estado == 'precierre' && resource.data.numeradas == 0
+        && ventas18Cabecera(periodo) && request.resource.data.revision == resource.data.revision + 1)
+        || (esAdmin() && resource.data.estado == 'precierre'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['numeradas','ultimaNumerada','estado'])
+          && request.resource.data.numeradas == resource.data.numeradas + 1
+          && request.resource.data.numeradas <= resource.data.totales.documentos
+          && request.resource.data.estado == (request.resource.data.numeradas == resource.data.totales.documentos ? 'cerrado' : 'precierre')
+          && !exists(/databases/$(database)/documents/precierresVentas18/$(periodo)/numeros/$(request.resource.data.ultimaNumerada))
+          && getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)/numeros/$(request.resource.data.ultimaNumerada)).data.en == request.time);
+      allow delete: if false;
+      match /historial/{revision} {
+        allow read: if esInterno();
+        allow create: if ventas18PuedeCerrar() && request.resource.data.en == request.time
+          && revision == string(request.resource.data.revision)
+          && getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)).data == request.resource.data;
+        allow update, delete: if false;
+      }
+      match /partes/{parte} {
+        allow read: if esInterno();
+        allow create: if ventas18PuedeCerrar()
+          && request.resource.data.contenido is string && request.resource.data.contenido.size() <= 400000
+          && request.resource.data.indice is int && request.resource.data.indice >= 0
+          && getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.en == request.time
+          && request.resource.data.revision == getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.revision
+          && request.resource.data.indice < getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.partes
+          && parte == string(request.resource.data.revision) + '-' + string(request.resource.data.indice);
+        allow update, delete: if false;
+      }
+      match /numeros/{operacion} {
+        allow read: if esInterno();
+        allow create: if esAdmin() && request.resource.data.en == request.time && request.resource.data.uid == request.auth.uid
+          && request.resource.data.periodo == periodo && request.resource.data.operacion == operacion
+          && request.resource.data.numero.matches('[0-9]{10}') && request.resource.data.control.size() > 0
+          && get(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.estado == 'precierre'
+          && request.resource.data.revision == get(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.revision
+          && getAfter(/databases/$(database)/documents/precierresVentas18/$(periodo)).data.ultimaNumerada == operacion
+          && getAfter(/databases/$(database)/documents/numeracionVentas18/$(request.resource.data.numero)).data == request.resource.data;
+        allow update, delete: if false;
+      }
+    }
+    match /numeracionVentas18/{numero} {
+      allow read: if esInterno();
+      allow create: if esAdmin() && request.resource.data.numero == numero
+        && request.resource.data.en == request.time && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/precierresVentas18/$(request.resource.data.periodo)/numeros/$(request.resource.data.operacion)).data == request.resource.data;
+      allow update, delete: if false;
+    }
     match /cuentas/{id}           { allow read, create, update: if esInterno(); allow delete: if esAdmin(); }
     match /cuentasPendientes/{id} { allow read, create, update: if esInterno(); allow delete: if esAdmin(); }
     // Anular (o revivir) un movimiento o un gasto mueve el saldo de una cuenta: pide el

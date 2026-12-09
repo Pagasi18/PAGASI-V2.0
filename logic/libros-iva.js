@@ -215,7 +215,8 @@ function _lbDatos(tipo){
     filas = lbFiltrar(todas, st.q, st.filtro); calc = lbComprasCalculo(filas, st.periodo, st.resumenDe);
     calc.faltanMes = todas.filter(function(f){ return f.faltan.length; }).length; calc.totalMes = todas.length;
   } else {
-    var todasV = lbVentasFilas(S.facturas || [], st.periodo);
+    var cv = typeof CV18 !== 'undefined' && CV18.activo(st.periodo) ? CV18.leer(st.periodo) : null;
+    var todasV = cv ? (cv.registro ? CV18.filasLibro(cv.registro.datos) : []) : lbVentasFilas(S.facturas || [], st.periodo);
     filas = lbFiltrar(todasV, st.q, 'todos'); calc = lbVentasCalculo(filas, st.periodo, st.resumenDe); calc.totalMes = todasV.length;
   }
   return { st: st, filas: filas, calc: calc, filtrado: !!(st.q || st.filtro !== 'todos'), empresa: (typeof getEmpresa === 'function' ? getEmpresa() : {}) || {} };
@@ -327,7 +328,11 @@ function _lbRender(tipo){
     + '<div id="lb-cuerpo-' + tipo + '">' + _lbCuerpoHtml(tipo) + '</div>';
 }
 function _renderLibroCompras(){ lbAlarmaCerrar(false); return _lbRender('compras'); }
-function _renderLibroVentas(){ return _lbRender('ventas'); }
+function _renderLibroVentas(){
+  var p = _lbEstado('ventas').periodo;
+  if(typeof CV18 !== 'undefined' && CV18.activo(p)) return CV18UI.panel(p);
+  return _lbRender('ventas');
+}
 function _lbRepintar(tipo){ var el = document.getElementById('lb-cuerpo-' + tipo); if(el) el.innerHTML = _lbCuerpoHtml(tipo); }
 function lbPeriodo(v){ if(/^\d{4}-\d{2}$/.test(v)){ S.lbPeriodo = v; nav('reportes'); } }
 function lbResumenDe(v){ S.lbResumen = v; _lbRepintar(S.reportesTab === 'librocompras' ? 'compras' : 'ventas'); }
@@ -739,6 +744,7 @@ function lbHtmlPdf(tipo, D){
 }
 
 function lbExportar(tipo, formato){
+  if(tipo === 'ventas' && typeof CV18 !== 'undefined' && CV18.activo(_lbEstado('ventas').periodo)) return CV18UI.exportar(formato === 'pdf' ? 'pdf' : 'libro');
   var D = _lbDatos(tipo);
   var nombre = (tipo === 'compras' ? 'Libro_de_Compras_' : 'Libro_de_Ventas_') + (D.empresa.nombre ? String(D.empresa.nombre).replace(/[^\wÑñ]+/g, '_').replace(/_+$/, '') + '_' : '') + D.st.periodo;
   if(formato === 'excel') return xlsxEscribir(nombre + '.xlsx', [lbHojaExcel(tipo, D)]);
