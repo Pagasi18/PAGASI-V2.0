@@ -384,6 +384,7 @@ function _concRender(){
       + '<div class="ch"><div><div class="ct">Concesionarios</div><div class="cs">Saldo = anticipos enviados − lo que puso Pagasi en las motos que salieron</div></div>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">'
       + '<button class="btn btn-g btn-sm" onclick="_concAbrirGrupos()" title="Sedes de un mismo dueño que llevan un solo saldo">⇄ Saldos compartidos</button>'
+      + '<button class="btn btn-g btn-sm" onclick="_concAbrirExportarReportes()">↓ Exportar reportes</button>'
       + '<button class="btn btn-p btn-sm" onclick="_concAbrirDetalleTotal()">Σ Detalle total</button></div></div>'
       + '<div class="tw"><table>'
       + '<thead><tr><th>Sede</th><th>Ciudad</th><th style="text-align:right">Motos</th><th style="text-align:right">Créditos</th><th style="text-align:right">Enviado</th><th style="text-align:right">Consumido</th><th style="text-align:right">Saldo</th><th style="text-align:right">Acciones</th></tr></thead>'
@@ -1638,7 +1639,7 @@ function _concOpenReporte(cid){
     + '</div>'
     + '<div style="font-size:11.5px;color:var(--ink2);background:var(--gs);border-radius:8px;padding:10px 12px;line-height:1.55">El reporte incluye: <b>motos que salieron</b> (crédito, cliente, cédula, teléfono, modelo, costo), <b>anticipos enviados</b> y el <b>saldo</b> de la sede.</div>';
   $('mft').innerHTML = '<button class="btn btn-g" onclick="closeM()">Cancelar</button>'
-    + '<button class="btn btn-g" onclick="_concGenerarReporte(\''+cid+'\',\'excel\')">⬇ Excel (CSV)</button>'
+    + '<button class="btn btn-g" onclick="_concGenerarReporte(\''+cid+'\',\'excel\')">⬇ Excel</button>'
     + '<button class="btn btn-p" onclick="_concGenerarReporte(\''+cid+'\',\'pdf\')">🖨 PDF</button>';
   $('ov').style.display='flex';
 }
@@ -1666,82 +1667,96 @@ function _concRangoReporte(){
   return { desde:d, hasta:h, tipo:tipo, lbl:lbl };
 }
 
-function _concGenerarReporte(cid, formato){
-  var c = _concGetById(cid);
-  if(!c){ toast('Concesionario no encontrado','error'); return; }
-  var r = _concRangoReporte();
-  var fin = _concFinanzasDe(cid);
-  // 11-nov-2026: en un grupo el reporte sigue siendo de ESTA sede (sus motos y sus
-  // anticipos); lo que cambia es el saldo, que es el del grupo, con lo que pone cada sede
-  // para que la cuenta cierre.
-  var comp = !!fin.compartido;
-  var suyo = comp ? _concFinanzasPropias(cid) : fin;
-  var desglose = comp ? fin.sedes.map(function(sid){ var f = _concFinanzasPropias(sid); return { nombre:_concNombreSede(sid), enviado:f.enviado, consumido:f.consumido, saldo:f.saldo }; }) : [];
-  var enR = function(fecha){ return (fecha||'') >= r.desde && (fecha||'') <= r.hasta; };
-  var credsP = suyo.creds.filter(function(cr){ return enR(cr.fecha); })
-    .sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')); });
-  var antP = suyo.anticipos.filter(function(a){ return enR(a.fecha); })
-    .sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')); });
-  var costoP = credsP.reduce(function(s,cr){ return s + _concCostoSalida(cr); }, 0);
-  var ventaP = credsP.reduce(function(s,cr){ return s + (parseFloat(cr.precio)||0); }, 0);
-  var antTotalP = antP.reduce(function(s,a){ return s + (parseFloat(a.monto)||0); }, 0);
-  var cliDe = function(cr){
-    return (S.clientes||[]).find(function(x){ return x && !x.eliminado && ((cr.clienteId && String(x.id)===String(cr.clienteId)) || x.nombre===cr.cli); }) || {};
+// Datos que comparten el reporte individual y los reportes de varias sedes.
+function _concClientesReporte(){
+  var porId = new Map(), porNombre = new Map();
+  (S.clientes || []).forEach(function(c){
+    if(!c || c.eliminado) return;
+    if(c.id && !porId.has(String(c.id))) porId.set(String(c.id), c);
+    if(c.nombre) porNombre.set(c.nombre, porNombre.has(c.nombre) ? null : c);
+  });
+  return function(cr){
+    return (cr.clienteId ? porId.get(String(cr.clienteId)) : porNombre.get(cr.cli)) || {};
   };
-  if(formato === 'excel'){
-    var n2 = function(v){ return Math.round((parseFloat(v)||0)*100)/100; };
-    var aoa = [];
-    aoa.push(['REPORTE DE CONCESIONARIO', c.nombre]);
-    aoa.push(['Período', r.lbl]);
-    aoa.push(['Generado', new Date().toLocaleString('es-VE')]);
+}
+
+function _concDatosReporte(c, r, cliDe, visibles){
+  var sedesDelGrupo = _concSedesDeSaldo(c.id);
+  var comp = sedesDelGrupo.length > 1 && (!visibles || sedesDelGrupo.every(function(id){ return visibles.has(id); }));
+  var suyo = _concFinanzasPropias(c.id);
+  var fin = comp ? _concFinanzasDe(c.id) : suyo;
+  var desglose = comp ? fin.sedes.map(function(id){
+    var f = id === String(c.id) ? suyo : _concFinanzasPropias(id);
+    return { nombre:_concNombreSede(id), enviado:f.enviado, consumido:f.consumido, saldo:f.saldo };
+  }) : [];
+  var enR = function(fecha){ var dia = String(fecha || '').slice(0,10); return dia >= r.desde && dia <= r.hasta; };
+  var porFecha = function(a, b){ return String(a.fecha || '').localeCompare(String(b.fecha || '')); };
+  var credsP = suyo.creds.filter(function(cr){ return enR(cr.fecha); }).sort(porFecha);
+  var antP = suyo.anticipos.filter(function(a){ return enR(a.fecha); }).sort(porFecha);
+  var costoP = credsP.reduce(function(s,cr){ return s + _concCostoSalida(cr); }, 0);
+  return { c:c, r:r, fin:fin, suyo:suyo, comp:comp, desglose:desglose, credsP:credsP, antP:antP, cliDe:cliDe, costoP:costoP,
+    ventaP:credsP.reduce(function(s,cr){ return s + (parseFloat(cr.precio)||0); }, 0),
+    antTotalP:antP.reduce(function(s,a){ return s + (parseFloat(a.monto)||0); }, 0) };
+}
+
+function _concFilasReporte(datos, generado){
+  var {c, r, fin, comp, desglose, credsP, antP, cliDe, costoP, ventaP, antTotalP} = datos;
+  var n2 = function(v){ return Math.round((parseFloat(v)||0)*100)/100; };
+  var aoa = [];
+  aoa.push(['REPORTE DE CONCESIONARIO', c.nombre]);
+  aoa.push(['Período', r.lbl]);
+  aoa.push(['Generado', generado]);
+  aoa.push([]);
+  aoa.push(['RESUMEN']);
+  aoa.push(['Motos que salieron (período)', credsP.length]);
+  aoa.push(['Consumido del anticipo — lo que puso Pagasi (período)', n2(costoP)]);
+  aoa.push(['Precio de venta total (período)', n2(ventaP)]);
+  aoa.push(['Anticipos enviados (período)', n2(antTotalP)]);
+  if(comp){
+    aoa.push(['— SALDO COMPARTIDO DEL GRUPO '+String(fin.grupo).toUpperCase()+' —', n2(fin.saldo)]);
+    aoa.push(['Total enviado histórico (todo el grupo)', n2(fin.enviado)]);
+    aoa.push(['Total consumido histórico — lo que puso Pagasi (todo el grupo)', n2(fin.consumido)]);
     aoa.push([]);
-    aoa.push(['RESUMEN']);
-    aoa.push(['Motos que salieron (período)', credsP.length]);
-    aoa.push(['Consumido del anticipo — lo que puso Pagasi (período)', n2(costoP)]);
-    aoa.push(['Precio de venta total (período)', n2(ventaP)]);
-    aoa.push(['Anticipos enviados (período)', n2(antTotalP)]);
-    if(comp){
-      aoa.push(['— SALDO COMPARTIDO DEL GRUPO '+String(fin.grupo).toUpperCase()+' —', n2(fin.saldo)]);
-      aoa.push(['Total enviado histórico (todo el grupo)', n2(fin.enviado)]);
-      aoa.push(['Total consumido histórico — lo que puso Pagasi (todo el grupo)', n2(fin.consumido)]);
-      aoa.push([]);
-      aoa.push(['LO QUE PONE CADA SEDE AL SALDO COMPARTIDO']);
-      aoa.push(['Sede','Enviado','Consumido','Diferencia']);
-      desglose.forEach(function(d){ aoa.push([d.nombre, n2(d.enviado), n2(d.consumido), n2(d.saldo)]); });
-      aoa.push(['TOTAL DEL GRUPO', n2(fin.enviado), n2(fin.consumido), n2(fin.saldo)]);
-    } else {
-      aoa.push(['— SALDO GLOBAL DE LA SEDE —', n2(fin.saldo)]);
-      aoa.push(['Total enviado histórico', n2(fin.enviado)]);
-      aoa.push(['Total consumido histórico — lo que puso Pagasi', n2(fin.consumido)]);
-    }
-    aoa.push([]);
-    aoa.push(['MOTOS QUE SALIERON']);
-    // "Puso el cliente" y "Puso Pagasi" en vez de una sola columna "Costo": de la moto
-    // sale una parte de cada bolsillo, y del anticipo solo se descuenta la de Pagasi.
-    aoa.push(['N° Crédito','Fecha','Cliente','Cédula','Teléfono','Modelo','Placa/Serial','Precio venta','Costo de la moto','Puso el cliente (inicial)','Puso Pagasi (descontado)','Estado']);
-    credsP.forEach(function(cr){
-      var cl = cliDe(cr);
-      var costoM = parseFloat(cr.precioBaseReal||cr.precio)||0;
-      aoa.push([cr.id, cr.fecha||'', cr.cli||'', cl.cedula||'', cl.tel||'', cr.modelo||'', cr.placa||cr.serialMotor||'',
-                n2(cr.precio), n2(costoM), n2(parseFloat(cr.ini)||0), n2(_concCostoSalida(cr)), cr.estado||'']);
-    });
-    aoa.push([]);
-    aoa.push(['ANTICIPOS ENVIADOS']);
-    aoa.push(['Fecha','Monto','Método','Referencia','Nota','Registrado por']);
-    antP.forEach(function(a){
-      aoa.push([a.fecha||'', n2(a.monto), a.metodo||'', a.ref||'', a.nota||'', a.creadoPor||'']);
-    });
-    var slug = (c.nombre||'sede').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-    if(typeof _xlsxDownload==='function') _xlsxDownload('reporte-'+slug+'-'+r.desde+'_'+r.hasta+'.xlsx', [{name:'Reporte', rows:aoa}]);
-    toast('Excel (.xlsx) exportado ✓','success');
-    return;
+    aoa.push(['LO QUE PONE CADA SEDE AL SALDO COMPARTIDO']);
+    aoa.push(['Sede','Enviado','Consumido','Diferencia']);
+    desglose.forEach(function(d){ aoa.push([d.nombre, n2(d.enviado), n2(d.consumido), n2(d.saldo)]); });
+    aoa.push(['TOTAL DEL GRUPO', n2(fin.enviado), n2(fin.consumido), n2(fin.saldo)]);
+  } else {
+    aoa.push(['— SALDO GLOBAL DE LA SEDE —', n2(fin.saldo)]);
+    aoa.push(['Total enviado histórico', n2(fin.enviado)]);
+    aoa.push(['Total consumido histórico — lo que puso Pagasi', n2(fin.consumido)]);
   }
-  // ── PDF ──
-  var esc = function(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+  aoa.push([]);
+  aoa.push(['MOTOS QUE SALIERON']);
+  // "Puso el cliente" y "Puso Pagasi" en vez de una sola columna "Costo": de la moto
+  // sale una parte de cada bolsillo, y del anticipo solo se descuenta la de Pagasi.
+  aoa.push(['N° Crédito','Fecha','Cliente','Cédula','Teléfono','Modelo','Placa/Serial','Precio venta','Costo de la moto','Puso el cliente (inicial)','Puso Pagasi (descontado)','Estado']);
+  credsP.forEach(function(cr){
+    var cl = cliDe(cr);
+    var costoM = parseFloat(cr.precioBaseReal||cr.precio)||0;
+    aoa.push([cr.id, cr.fecha||'', cr.cli||'', cl.cedula||'', cl.tel||'', cr.modelo||'', cr.placa||cr.serialMotor||'',
+              n2(cr.precio), n2(costoM), n2(parseFloat(cr.ini)||0), n2(_concCostoSalida(cr)), cr.estado||'']);
+  });
+  aoa.push([]);
+  aoa.push(['ANTICIPOS ENVIADOS']);
+  aoa.push(['Fecha','Monto','Método','Referencia','Nota','Registrado por']);
+  antP.forEach(function(a){
+    aoa.push([a.fecha||'', n2(a.monto), a.metodo||'', a.ref||'', a.nota||'', a.creadoPor||'']);
+  });
+  return aoa;
+}
+
+function _concEscReporte(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function _concHtmlReporte(datos, generado){
+  var {c, r, fin, comp, desglose, credsP, antP, cliDe, costoP, ventaP, antTotalP} = datos;
+  var esc = _concEscReporte;
   var html = ''
     + '<h2>PAGASI — REPORTE DE CONCESIONARIO</h2>'
-    + '<div style="text-align:center;font-size:12px;margin-bottom:4px"><b>'+esc(c.nombre)+'</b>'+(c.ciudad?' · '+esc(c.ciudad):'')+'</div>'
-    + '<div style="text-align:center;font-size:11px;color:#555;margin-bottom:16px">'+esc(r.lbl)+' · Generado: '+new Date().toLocaleString('es-VE')+'</div>'
+    + '<h3>'+esc(c.nombre)+(c.ciudad?' · '+esc(c.ciudad):'')+'</h3>'
+    + '<div style="font-size:11px;color:#555;margin-bottom:16px">'+esc(r.lbl)+' · Generado: '+esc(generado)+'</div>'
     + '<h3>Resumen del período</h3>'
     + '<table><tr><th>Motos que salieron</th><th>Costo consumido</th><th>Venta total</th><th>Anticipos enviados</th></tr>'
     + '<tr><td>'+credsP.length+'</td><td>$'+costoP.toFixed(2)+'</td><td>$'+ventaP.toFixed(2)+'</td><td>$'+antTotalP.toFixed(2)+'</td></tr></table>'
@@ -1769,7 +1784,123 @@ function _concGenerarReporte(cid, formato){
             return '<tr><td>'+esc(a.fecha||'')+'</td><td>$'+(parseFloat(a.monto)||0).toFixed(2)+'</td><td>'+esc(a.metodo||'')+'</td><td>'+esc(a.ref||'')+'</td><td>'+esc(a.nota||'')+'</td><td>'+esc(a.creadoPor||'')+'</td></tr>';
           }).join('')
         + '<tr><td style="font-weight:800">TOTAL</td><td style="font-weight:900">$'+antTotalP.toFixed(2)+'</td><td colspan="4"></td></tr></table>');
-  _abrirVentanaImpresion('Reporte '+c.nombre+' '+r.desde, html);
+
+  return html;
+}
+
+function _concGenerarReporte(cid, formato){
+  var c = _concGetById(cid);
+  if(!c){ toast('Concesionario no encontrado','error'); return; }
+  var r = _concRangoReporte();
+  var datos = _concDatosReporte(c, r, _concClientesReporte());
+  var generado = new Date().toLocaleString('es-VE');
+  if(formato === 'excel'){
+    if(typeof _xlsxDownload !== 'function'){ toast('No se pudo cargar el exportador de Excel','error'); return; }
+    var slug = (c.nombre||'sede').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+    _xlsxDownload('reporte-'+slug+'-'+r.desde+'_'+r.hasta+'.xlsx', [{name:'Reporte', rows:_concFilasReporte(datos, generado)}]);
+    toast('Excel (.xlsx) exportado ✓','success');
+    return;
+  }
+  _abrirVentanaImpresion('Reporte '+_concEscReporte(c.nombre)+' '+r.desde, _concHtmlReporte(datos, generado));
+}
+
+// Reporte general: una sede por hoja en Excel, o todos los movimientos en un solo PDF.
+var CONC_PERIODOS_EXPORTAR = { dia:'Día', mes:'Mes', ano:'Año' };
+
+function _concAbrirExportarReportes(){
+  if(!S.currentUser || !hasModuleAccess('concesionarios')) return;
+  var hoy = hoyLocalISO();
+  setMicon('conces');
+  $('mtt').textContent = 'Exportar reportes de concesionarios';
+  $('msb').textContent = 'Todas las sedes a las que tienes acceso';
+  $('modal-box').className = 'modal';
+  $('mbd').innerHTML = '<div class="fg"><label for="crep_general_tipo">Período</label>'
+    + '<select class="fs" id="crep_general_tipo" onchange="_concCambiarPeriodoExportar()">'
+    + Object.keys(CONC_PERIODOS_EXPORTAR).map(function(t){ return '<option value="'+t+'"'+(t==='mes'?' selected':'')+'>'+CONC_PERIODOS_EXPORTAR[t]+'</option>'; }).join('')
+    + '</select></div>'
+    + '<div class="fg" id="crep_general_campo_dia" style="display:none"><label for="crep_general_dia">Fecha</label>'
+    + '<input class="fi" id="crep_general_dia" type="date" value="'+hoy+'"></div>'
+    + '<div class="fg" id="crep_general_campo_mes"><label for="crep_general_mes">Mes y año</label>'
+    + '<input class="fi" id="crep_general_mes" type="month" placeholder="AAAA-MM" value="'+hoy.slice(0,7)+'"></div>'
+    + '<div class="fg" id="crep_general_campo_ano" style="display:none"><label for="crep_general_ano">Año</label>'
+    + '<input class="fi" id="crep_general_ano" type="number" min="1000" max="9999" step="1" inputmode="numeric" value="'+hoy.slice(0,4)+'"></div>'
+    + '<div style="font-size:12px;color:var(--ink2)">Incluye el resumen por sede, las motos que salieron y los anticipos del período.</div>';
+  $('mft').innerHTML = '<button type="button" class="btn btn-g" onclick="closeM()">Cerrar</button>'
+    + '<button type="button" class="btn btn-g" onclick="_concExportarReportes(\'pdf\')">Imprimir / PDF</button>'
+    + '<button type="button" class="btn btn-p" onclick="_concExportarReportes(\'excel\')">Descargar Excel</button>';
+  $('ov').style.display = 'flex';
+}
+
+function _concCambiarPeriodoExportar(){
+  var tipo = $('crep_general_tipo').value;
+  Object.keys(CONC_PERIODOS_EXPORTAR).forEach(function(t){
+    $('crep_general_campo_'+t).style.display = t === tipo ? '' : 'none';
+  });
+  if(Object.prototype.hasOwnProperty.call(CONC_PERIODOS_EXPORTAR, tipo)) $('crep_general_'+tipo).focus();
+}
+
+function _concRangoExportar(tipo, valor){
+  valor = String(valor || '');
+  var anio = /^[1-9]\d{3}$/, mes = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
+  var dia = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+  if(tipo === 'ano' && anio.test(valor)) return _concRangoDe(tipo, valor);
+  if(tipo === 'mes' && mes.test(valor)) return _concRangoDe(tipo, valor);
+  if(tipo === 'dia' && dia.test(valor) && valor <= _concRangoDe('mes', valor).hasta) return _concRangoDe(tipo, valor);
+  return null;
+}
+
+function _concResumenReportes(datos){
+  var sumar = function(get){ return datos.reduce(function(s,d){ return s + get(d); }, 0); };
+  return {
+    encabezado:['Sede','Ciudad','Motos en el período','Venta total USD','Anticipos del período USD','Consumido del período USD','Saldo propio actual USD'],
+    filas:datos.map(function(d){ return [d.c.nombre||d.c.id, d.c.ciudad||'', d.credsP.length, d.ventaP, d.antTotalP, d.costoP, d.suyo.saldo]; }),
+    total:['TOTAL','', sumar(function(d){return d.credsP.length;}), sumar(function(d){return d.ventaP;}),
+      sumar(function(d){return d.antTotalP;}), sumar(function(d){return d.costoP;}), sumar(function(d){return d.suyo.saldo;})]
+  };
+}
+
+function _concExportarReportes(formato){
+  if(!S.currentUser || !hasModuleAccess('concesionarios')){ toast('No tienes acceso a los reportes de concesionarios','error'); return; }
+  var tipo = ($('crep_general_tipo') || {}).value;
+  var valor = ($('crep_general_'+tipo) || {}).value || '';
+  var r = _concRangoExportar(tipo, valor);
+  if(!r){ toast('Elige una fecha, un mes o un año válido','error'); return; }
+  var sedes = _concGetVisibles();
+  if(!sedes.length){ toast('No hay concesionarios disponibles para exportar','info'); return; }
+  r.lbl = CONC_PERIODOS_EXPORTAR[tipo] + ' · ' + valor;
+  var ids = new Set(sedes.map(function(c){ return String(c.id); }));
+  var cliente = _concClientesReporte();
+  var datos = sedes.map(function(c){ return _concDatosReporte(c, r, cliente, ids); });
+  var resumen = _concResumenReportes(datos);
+  var generado = new Date().toLocaleString('es-VE');
+  var nombre = 'concesionarios-'+r.desde+'_'+r.hasta;
+  if(formato === 'excel'){
+    if(typeof xlsxEscribir !== 'function'){ toast('No se pudo cargar el exportador de Excel','error'); return; }
+    var estiloFila = function(fila, total){ return fila.map(function(v,i){
+      var numerico = i >= 3 && typeof v === 'number';
+      return { v:numerico ? Math.round(v*100)/100 : v, s:numerico ? (total ? 'totalMonto' : 'montoSimple') : (total ? 'totalEtiqueta' : 'normal') };
+    }); };
+    var hojas = [{name:'Resumen', cols:[32,18,18,20,24,24,24], rows:[
+      [{v:'CONCESIONARIOS',s:'titulo'}], ['Período',r.lbl], ['Generado',generado], [],
+      resumen.encabezado.map(function(v){ return {v:v,s:'encabezado'}; })
+    ].concat(resumen.filas.map(function(f){return estiloFila(f,false);}), [estiloFila(resumen.total,true)])}];
+    datos.forEach(function(d, i){
+      hojas.push({name:String(i+1).padStart(2,'0')+' - '+String(d.c.nombre||d.c.id).replace(/'/g,''), cols:[20,22,29,18,18,27,20,18,18,22,22,16], rows:_concFilasReporte(d,generado)});
+    });
+    xlsxEscribir(nombre+'.xlsx', hojas);
+    toast('Excel de concesionarios descargado','success');
+    return;
+  }
+  var esc = _concEscReporte;
+  var html = '<h3>Resumen por sede</h3><table><thead><tr>'
+    + resumen.encabezado.map(function(x){return '<th>'+esc(x)+'</th>';}).join('') + '</tr></thead><tbody>'
+    + resumen.filas.concat([resumen.total]).map(function(f, k){
+      return '<tr'+(k===resumen.filas.length?' style="font-weight:800"':'')+'>'+f.map(function(v,i){
+        return '<td>'+esc(i>=3 ? fmt(v) : v)+'</td>';
+      }).join('')+'</tr>';
+    }).join('')+'</tbody></table>'
+    + datos.map(function(d){ return '<section style="break-before:page;page-break-before:always">'+_concHtmlReporte(d,generado)+'</section>'; }).join('');
+  _abrirVentanaImpresion('Reportes de concesionarios · '+esc(r.lbl), html, {horizontal:true});
 }
 
 // ╔══════════════════════════════════════════════════════════╗

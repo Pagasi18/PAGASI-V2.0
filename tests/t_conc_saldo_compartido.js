@@ -178,6 +178,72 @@ ctx._abrirVentanaImpresion = (t, h) => { pdf = h; };
 ctx._concGenerarReporte('C-CHA', 'pdf');
 ok('el PDF de Chacao también: saldo del grupo y desglose por sede', /Saldo compartido del grupo MARCA/.test(pdf) && /TOTAL DEL GRUPO/.test(pdf) && pdf.indexOf('$3000.00') > -1 && pdf.indexOf('M-1<') < 0);
 
+// Exportación general con todas las sedes visibles, incluso cuando el selector superior está en una sola.
+datos(); grupo('MARCA', TRES);
+S.concesionarioActivo = 'C-CHA';
+var general = null, nombreGeneral = '';
+ctx.xlsxEscribir = (nombre, hojas) => { nombreGeneral = nombre; general = hojas; };
+ctx._concAbrirExportarReportes();
+ok('el botón general abre un selector con día, mes y año, Excel y PDF',
+  /_concAbrirExportarReportes/.test(ctx._concRender()) && /value="dia"/.test(form.mbd.innerHTML) &&
+  /value="mes" selected/.test(form.mbd.innerHTML) && /value="ano"/.test(form.mbd.innerHTML) &&
+  /Descargar Excel/.test(form.mft.innerHTML) && /Imprimir \/ PDF/.test(form.mft.innerHTML));
+const periodoGeneral = (tipo, valor) => {
+  form.crep_general_tipo = elemento({ value:tipo });
+  form['crep_general_'+tipo] = elemento({ value:valor });
+};
+ok('los tres períodos conservan sus límites, incluido febrero de un año bisiesto',
+  ctx._concRangoExportar('dia','2026-11-05').desde === '2026-11-05' &&
+  ctx._concRangoExportar('mes','2028-02').hasta === '2028-02-29' &&
+  ctx._concRangoExportar('ano','2026').desde === '2026-01-01' &&
+  ctx._concRangoExportar('ano','2026').hasta === '2026-12-31' &&
+  ctx._concRangoExportar('dia','2026-02-29') === null &&
+  ctx._concRangoExportar('mes','2026-13') === null);
+periodoGeneral('mes','2026-11');
+ctx._concExportarReportes('excel');
+ok('el Excel incluye el resumen y todas las sedes visibles, sin la eliminada',
+  nombreGeneral === 'concesionarios-2026-11-01_2026-11-30.xlsx' && general?.length === 5 &&
+  general[0].name === 'Resumen' && general.slice(1).every(h => /^(0[1-4]) - /.test(h.name)) &&
+  !JSON.stringify(general).includes('SEDE BORRADA'));
+const totales = general[0].rows.at(-1).map(c => c?.v);
+ok('el mes suma anticipos y consumos de cada sede una sola vez, aunque el saldo sea compartido',
+  JSON.stringify(totales) === JSON.stringify(['TOTAL','',6,8100,8000,3600,4400]));
+const hojaChacao = general.find(h => h.name.includes('Chacao'));
+ok('cada hoja conserva el reporte individual y su saldo compartido',
+  hojaChacao.rows.filter(r => /^M-\d/.test(String(r[0]))).map(r => r[0]).join() === 'M-2,M-3,M-4' &&
+  hojaChacao.rows.find(r => String(r[0]).includes('SALDO COMPARTIDO'))[1] === 3000);
+const xml = ctx.xlsxArchivos(general).find(x => x.name === 'xl/workbook.xml').data;
+ok('el libro de Excel contiene los nombres del resumen y las cuatro hojas de sede',
+  (xml.match(/<sheet /g)||[]).length === 5 && /name="Resumen"/.test(xml) && /MOTOS TORO/.test(xml));
+S.creds.find(c=>c.id==='M-6').fecha = '2026-11-05T23:59:59-04:00';
+periodoGeneral('dia','2026-11-05');
+ctx._concExportarReportes('excel');
+ok('el reporte diario incluye movimientos con hora del mismo día y excluye otros días',
+  general[0].rows.at(-1)[2].v === 2 &&
+  general.slice(1).flatMap(h=>h.rows).filter(r => /^M-\d/.test(String(r[0]))).map(r=>r[0]).join() === 'M-2,M-6');
+periodoGeneral('ano','2026');
+ctx._concExportarReportes('pdf');
+ok('el PDF anual incluye el resumen y el detalle imprimible de cada sede',
+  /Año · 2026/.test(pdf) && /Resumen por sede/.test(pdf) && (pdf.match(/break-before:page/g)||[]).length === 4 &&
+  ['M-1','M-6','MOTOS TORO'].every(v=>pdf.includes(v)) && !pdf.includes('SEDE BORRADA'));
+S.currentUser.concesionarios = ['C-CHA'];
+ctx._concExportarReportes('excel');
+ok('el reporte restringe documentos y balances compartidos al alcance de las sedes asignadas',
+  general.length === 2 && !JSON.stringify(general).includes('MARCA La Yaguara') &&
+  !JSON.stringify(general).includes('SALDO COMPARTIDO DEL GRUPO') && general[0].rows.at(-1).map(c=>c.v).at(-1) === -800);
+delete S.currentUser.concesionarios;
+S.concesionarioActivo = '';
+periodoGeneral('mes','2026-00');
+general = null; avisos.length = 0;
+ctx._concExportarReportes('excel');
+ok('una fecha inválida no descarga ningún archivo', !general && avisos.some(m => /año válido/.test(m)));
+periodoGeneral('mes','2026-11');
+S.currentUser = {uid:'u-emp',rol:'Empleado',permisos:[]};
+general = null; avisos.length = 0;
+ctx._concExportarReportes('excel');
+ok('el reporte general exige acceso al módulo de Concesionarios', !general && avisos.some(m => /No tienes acceso/.test(m)));
+S.currentUser = { uid:'u-admin', nombre:'Adam', rol:'Administrador' };
+
 // ════════ 5. La ventana "Saldos compartidos": Adam elige las sedes ════════
 datos(); guardados.length = 0; avisos.length = 0;
 ctx._concAbrirGrupos();
