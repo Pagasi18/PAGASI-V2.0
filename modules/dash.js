@@ -1,7 +1,8 @@
 // Pagasi module: dash
 PG.dash = function(){
+  const logoNavidad = '<img class="pg-logo-navidad pg-dashboard-navidad" src="assets/pagasi-navidad-2026.png" alt="Pagasi. Feliz Navidad" width="2134" height="834" loading="lazy" decoding="async">';
   // Los empleados ven un dashboard especializado
-  if(isEmpleadoRole()) return empleadoDashHTML();
+  if(isEmpleadoRole()) return empleadoDashHTML(logoNavidad);
 
   // ── Variables filtradas por concesionario activo ──
   // Si hay un concesionario en el switcher, todas las métricas se calculan solo sobre esos datos.
@@ -304,6 +305,7 @@ PG.dash = function(){
   function _initialsName(n){var p=(n||'').split(/\s+/).filter(Boolean);return ((p[0]||'')[0]||'?').toUpperCase()+((p[1]||'')[0]||'').toUpperCase();}
 
   return`<div class="page">
+  ${logoNavidad}
 
   ${pageBanner(
     'Panel principal · '+new Date().toLocaleDateString('es-VE',{weekday:'long',year:'numeric',month:'long',day:'numeric'}),
