@@ -54,6 +54,7 @@ async function cfgAsistente() {
   const [d, t] = await Promise.all([bases['26'].collection('config').doc('asistente').get(), bases['26'].collection('config').doc('tasa').get().catch(() => null)]);
   const c = d.exists ? d.data() : {}, tasa = t && t.exists ? t.data() : {};
   return { tasaEuro: parseFloat(tasa.tasaEuro) || 0, fechaEuro: String(tasa.fechaEuro || tasa.fechaActualizacion || '').slice(0, 10), instrucciones: c.instrucciones || '', instruccionesVentas: c.instruccionesVentas || '', datosPago: c.datosPago || '', datosPago26: c.datosPago26 || '', recordatoriosLista: Array.isArray(c.recordatoriosLista) ? c.recordatoriosLista : undefined, plantillas: c.plantillas || {}, empresaNombre: { '18': 'PAGASI 18', '26': 'PAGASI 26' }, conectado: !!c.conectado, recordatorios: c.recordatorios !== false,
+    recordatoriosEmpresas: c.recordatoriosEmpresas === undefined ? ['26'] : c.recordatoriosEmpresas,
     // Redes sociales (22-oct-2026): donde contesta cada asistente (apagada, el mensaje llega y lo
     // atiende el equipo) y la calidad de OpenAI de cada una. Sin escoger, todo encendido y "normal".
     responde: Object.assign({ whatsappCobranza: true, whatsappVentas: true, instagram: true, comentariosIg: true, messenger: true, comentariosFb: true }, c.responde || {}),
@@ -345,11 +346,10 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
 exports.recordatoriosWhatsApp = onSchedule({ schedule: '30 8 * * *', timeZone: 'America/Caracas', region: 'us-east1', secrets: [TOKEN, PHONE_ID], memory: '1GiB', timeoutSeconds: 540 }, async () => {
   const cfg = await cfgAsistente();
   if (!cfg.conectado) { logger.info('recordatorios: Meta no está conectado, no se manda nada'); return; }
-  // Interruptor aparte (config/asistente.recordatorios === false): el numero puede estar conectado
-  // para conversar sin que salgan todavia las plantillas de cuotas (hace falta metodo de pago en la
-  // cuenta de WhatsApp y el OK de Adam para escribirle a toda la cartera).
   if (!cfg.recordatorios) { logger.info('recordatorios: apagados en config/asistente (recordatorios=false)'); return; }
-  const r = await recordatorios.correr(armarDeps(cfg), { plantillas: cfg.plantillas, lista: cfg.recordatoriosLista });
+  const r = await recordatorios.correr(armarDeps(cfg), {
+    plantillas: cfg.plantillas, lista: cfg.recordatoriosLista, empresas: cfg.recordatoriosEmpresas
+  });
   logger.info('recordatorios', { resultado: r });
   await bases['26'].collection('recordatorios_corridas').add({ hoy: hoyCaracas(), corrido: new Date().toISOString(), resultado: r }).catch(() => {});
 });

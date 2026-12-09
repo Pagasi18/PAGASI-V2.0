@@ -96,8 +96,15 @@ async function correrEmpresa(deps, empresa, plantillas, hoy, lista) {
 async function correr(deps, opciones) {
   const hoy = (opciones && opciones.hoy) || deps.hoy();
   const plantillas = (opciones && opciones.plantillas) || {};
+  const disponibles = Object.keys(deps.bases);
+  const alcance = opciones?.empresas;
+  const incluidas = Array.isArray(alcance) ? alcance : [];
+  const empresas = alcance === undefined ? disponibles : disponibles.filter(emp => incluidas.includes(emp));
   const res = [];
-  for (const emp of Object.keys(deps.bases)) { try { res.push(await correrEmpresa(deps, emp, plantillas, hoy, opciones && opciones.lista)); } catch (e) { res.push({ empresa: emp, error: String(e && e.message || e).slice(0, 160) }); } }
+  for (const emp of empresas) {
+    try { res.push(await correrEmpresa(deps, emp, plantillas, hoy, opciones?.lista)); }
+    catch (e) { res.push({ empresa: emp, error: String(e && e.message || e).slice(0, 160) }); }
+  }
   return res;
 }
 

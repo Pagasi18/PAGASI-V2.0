@@ -239,6 +239,18 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   ok('con lista, a un crédito fuera de ella no se le escribe', Al.plantillas.length === 0 && rl.find(x => x.empresa === '26').fueraDeLista >= 1);
   rl = await recordatorios.correr(Al.deps, { hoy: HOY, plantillas: {}, lista: ['26:M-2'] });
   ok('con lista, solo se le escribe a los de la lista', Al.plantillas.length === 1 && Al.plantillas[0].a === '+584149998877');
+  const alcance26 = armar();
+  alcance26.db26._store.set('creditos/M-2', cred('M-2', 'C26b', 12, { cli: 'ANA LÓPEZ' }));
+  alcance26.db26._store.set('clientes/C26b', { id: 'C26b', nombre: 'ANA LÓPEZ', tel: '04149998877' });
+  let lecturas18 = 0;
+  alcance26.deps.bases['18'] = { collection() { lecturas18++; throw new Error('PAGASI 18 está fuera del alcance'); } };
+  const solo26 = await recordatorios.correr(alcance26.deps, { hoy: HOY, empresas: ['26', '26', 'otra'] });
+  ok('con alcance PAGASI 26 procesa una sola vez la 26 y ni siquiera consulta PAGASI 18',
+    lecturas18 === 0 && solo26.length === 1 && solo26[0].empresa === '26' && solo26[0].enviados === 1 && alcance26.plantillas.length === 1);
+  const vacio = await recordatorios.correr(alcance26.deps, { hoy: HOY, empresas: [] });
+  const invalido = await recordatorios.correr(alcance26.deps, { hoy: HOY, empresas: '26' });
+  ok('un alcance vacío o inválido deja los recordatorios sin destinatarios',
+    vacio.length === 0 && invalido.length === 0 && lecturas18 === 0 && alcance26.plantillas.length === 1);
   const cerebroR = require('../functions/lib/cerebro');
   const lr = await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'image/png', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ usage: {}, output: [llamada('call_prueba', 'anotar_recibo', { es_comprobante: true, monto: 25.005, moneda: 'USD', fecha: 'ayer', referencia: '<b>12', banco: null })] }) }) });
   ok('lo leído se limpia antes de guardarse', lr.monto === 25.01 && lr.fecha === '' && lr.referencia === 'b12' && lr.banco === '');
