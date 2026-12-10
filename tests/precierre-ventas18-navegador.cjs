@@ -29,6 +29,9 @@ const servidor=http.createServer((req,res)=>{
     window.__precierre=null;window.__exportaciones=[];
     DB.getPrecierreVentas18=async()=>window.__precierre&&JSON.parse(JSON.stringify(window.__precierre));
     DB.getPrecierresVentas18Anteriores=async()=>[];
+    DB.getFuenteVentas18=async()=>({version:1,proyecto:'pagasi-v2',periodo:'2026-10',criterio:'excel-declarado',archivo:'Excel de prueba',hoja:'Reporte',aprobadoPor:'Contador',aprobadoEl:'2026-12-10',sha256Archivo:'prueba',
+      columnas:['fecha','id','cred','cliente','cuenta','monto','capitalUSD','tasa','capitalBs','interesBs','protectBs','otrosBs','ivaBs'],
+      filas:[['2026-10-30','PAG-PRUEBA','CRED-100','CLIENTE PRUEBA','Binance',50,25,100,2500,2500,0,0,0]],grupos:[['PAG-PRUEBA',['PAG-PRUEBA']]],excluidos:[],totalesDeclarados:{base:0,iva:0,exento:2500,total:2500}});
     DB.guardarPrecierreVentas18=async(d,revision,motivo)=>{window.__precierre={cabecera:{revision:revision+1,estado:'precierre',por:'Admin Prueba',motivo},datos:JSON.parse(JSON.stringify(d))};};
     _tasasCargar=async()=>({'2026-10-30':{usd:100,eur:120}});
     EnsayoImprenta18.hoy=()=> '2026-12-09';

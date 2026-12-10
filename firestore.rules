@@ -257,11 +257,14 @@ service cloud.firestore {
     // contables de Coromoto, quien ve Reportes. Lo demas (plan, factor, dias de gracia,
     // cuentas bancarias, empresa, roles, catalogo), solo el modulo Configuracion.
     match /config/{id} {
-      allow read: if esStaff();
+      // El Excel declarado contiene cobros: solo internos, y ninguna escritura
+      // desde el navegador. Lo instala el proceso administrativo auditado.
+      allow read: if id.matches('ventas18-fuente-.*') ? esInterno() : esStaff();
       // El catalogo de modelos y los planes guardados los usa el vendedor desde el wizard
       // y desde Motocicletas: si se piden permisos de Configuracion, esos botones quedan
       // rotos y el error se traga (revisado el 22-sep-2026).
-      allow write: if (id == 'tasa' || id == 'catalogo' || id == 'planes') ? esInterno()
+      allow write: if id.matches('ventas18-fuente-.*') ? false
+        : (id == 'tasa' || id == 'catalogo' || id == 'planes') ? esInterno()
         : ( id == 'coromoto' ? (esAdmin() || permiso('reportes'))
         : ( id == 'gps'
             // config/gps lo escribe el boton "Actualizar ahora" de la pantalla GPS: quien

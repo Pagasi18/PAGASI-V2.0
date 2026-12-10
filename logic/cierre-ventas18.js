@@ -105,16 +105,17 @@ var CV18 = (function(){
   }
   function totales(ds){ return {documentos:ds.length,total:suma(ds,'total'),exento:suma(ds,'exento'),base:suma(ds,'base'),iva:suma(ds,'iva'),igtf:suma(ds,'igtf')}; }
   function filasLibro(datos){
-    return datos.documentos.map(function(d,i){ return {oper:i+1,id:d.id,fechaDoc:d.fechaEmision,rif:d.rif,nombre:d.cliente,
-      factura:d.numero || '',control:d.control || '',total:r2(d.exento+d.base+d.iva),exento:d.exento,
-      base:d.base || '',iva:d.iva,alic:d.base > 0 ? 0.16 : '',igtf:d.igtf || '',quincena:_lbQuincena(d.fechaEmision),
+    return datos.documentos.map(function(d,i){ return {oper:i+1,id:d.id,fechaDoc:d.fechaRegistro || d.fechaEmision,rif:d.rif,nombre:d.cliente,
+      factura:d.numero || '',control:d.control || '',total:d.precisionFuente ? d.exento+d.base+d.iva : r2(d.exento+d.base+d.iva),exento:d.exento,
+      base:d.base || '',iva:d.iva,alic:d.base > 0 ? 0.16 : '',igtf:d.igtf || '',quincena:_lbQuincena(d.fechaRegistro || d.fechaEmision),
       tipo:'01-REG',ndnc:'',afectada:'',exportacion:'',ret:'',comprobante:'',fechaComp:'',hasta:'',declExp:''}; });
   }
   function filasQuickbooks(datos){
     var filas = [];
     datos.documentos.forEach(function(d){
       var doc = {numero:d.numero || 'PEND-' + d.id,cliente:d.cliente,fecha:d.fechaEmision,vence:d.fechaEmision,
-        servicio:d.fechaEmision,nota:'CONTRATO Nº ' + d.cred + ' · PRECIERRE ' + datos.periodo,lineas:d.lineas};
+        servicio:d.fechaRegistro || d.fechaEmision,nota:'CONTRATO Nº ' + d.cred + ' · PRECIERRE ' + datos.periodo,lineas:d.lineas,precisionFuente:!!d.precisionFuente};
+      if(d.fechaRegistro) doc.fecha = doc.vence = d.fechaRegistro;
       _qbFilasFactura(doc).forEach(function(r){ if(r[12]) r[12] = 'VES'; filas.push(r); });
     });
     return filas;
@@ -125,6 +126,16 @@ var CV18 = (function(){
     // Leer los precierres anteriores desde el servidor, sin depender de la memoria de otro navegador.
     var previos = await DB.getPrecierresVentas18Anteriores(periodo), excluidos = [];
     previos.forEach(function(x){ x.datos.documentos.forEach(function(d){ excluidos.push.apply(excluidos,d.pagoIds); }); });
+    if(periodo === '2026-10'){
+      var origen = await DB.getFuenteVentas18(periodo), meta = {};
+      var gsOct = grupos(fuente(),periodo,[]), indiceOct = _qbIndiceClientes(S.clientes || []), credsOct = new Map((S.creds || []).map(function(x){ return [String(x.id),x]; }));
+      gsOct.filas.forEach(function(d){
+        var cli = _qbClienteDe(credsOct.get(String(d.cred)),indiceOct).ficha;
+        meta[d.pagoId] = {rif:_lbRifCliente(cli && (cli.rif || cli.cedula) || ''),cuotas:d.cuotas};
+      });
+      return Ventas18Declarado.preparar(origen,{hoy:hoy(),metadatos:meta,excluidos:excluidos,
+        huellas:(S.pagos || []).filter(function(p){ return p && String(p.fecha).slice(0,7) === periodo; }).map(huellaPago).sort(function(a,b){ return a[0].localeCompare(b[0]); })});
+    }
     var fechaHoy = hoy(), datos = copia(fuente()), gs = grupos(datos,periodo,excluidos), fechas = new Set();
     gs.filas.forEach(function(g){ fechas.add(EnsayoImprenta18.fechaEmision(g.fecha,fechaHoy)); });
     var mapa = {}, lista = Array.from(fechas);

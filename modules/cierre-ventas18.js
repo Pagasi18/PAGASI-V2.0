@@ -18,7 +18,7 @@ var CV18UI = (function(){
     var q = imprimir ? '' : String(S.cv18Buscar || '').toLowerCase().trim();
     var ds = d.documentos.filter(function(x){ return !q || [x.id,x.numero,x.control,x.cred,x.cliente,x.rif].join(' ').toLowerCase().includes(q); });
     var filas = ds.map(function(x){ return '<tr>' + [x.numero || 'Pendiente',x.control || 'Pendiente',x.id,x.cliente,x.cred,
-      _lbFechaVE(x.fechaCobro),_lbFechaVE(x.fechaEmision),Number(x.tasa).toLocaleString('es-VE',{maximumFractionDigits:4}) + ' (' + x.tasaMoneda.toUpperCase() + ')',
+      _lbFechaVE(x.fechaCobro),_lbFechaVE(x.fechaEmision),(x.tasa == null ? 'Varias, según Excel' : Number(x.tasa).toLocaleString('es-VE',{maximumFractionDigits:8}) + ' (' + x.tasaMoneda.toUpperCase() + ')'),
       monto(x.exento),monto(x.base),monto(x.iva),monto(x.igtf),monto(x.total)].map(function(v){ return '<td style="padding:6px;border:1px solid var(--rim);white-space:nowrap">' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('');
     return '<p>' + ds.length + ' de ' + d.documentos.length + ' documentos. Los totales corresponden al período completo.</p>'
       + '<div style="overflow:auto;max-height:' + (imprimir ? 'none' : '520px') + '"><table style="border-collapse:collapse;font-size:11px;width:100%"><thead><tr>'
@@ -32,19 +32,24 @@ var CV18UI = (function(){
       + '<label>Mes de los cobros <input class="fi" type="month" value="' + esc(periodo) + '" onchange="CV18UI.periodo(this.value)"></label>';
     if(c.cargando) return h + '<p>Consultando el precierre en el servidor…</p></section>';
     if(c.error) return h + '<p role="alert">No se pudieron verificar las cifras guardadas: ' + esc(c.error) + '</p><button class="btn btn-g" onclick="CV18UI.actualizar()">Reintentar</button></section>';
-    if(!d) return h + '<p>Prepara el listado del período para revisar todas las operaciones pendientes de emisión. No se toman los recibos de caja como facturas fiscales.</p>'
+    if(!d) return h + '<p>' + (periodo === '2026-10' ? 'Octubre conserva los importes y las tasas del Excel declarado aprobado por Jesús. No se recalcula con tasas de emisión ni se extrae nuevamente el IVA.' : 'Prepara el listado del período para revisar todas las operaciones pendientes de emisión. No se toman los recibos de caja como facturas fiscales.') + '</p>'
       + (puede() ? '<button class="btn btn-p" onclick="CV18UI.preparar()">Preparar vista previa en Bs</button>' : '<p>El contador o un administrador prepara y guarda el precierre.</p>') + '</section>';
+    var historico = d.criterio === 'excel-declarado', faltaConciliar = periodo === '2026-10' && !historico;
     var t = d.totales, vencidas = CV18.vencidas(d), sinNumero = d.documentos.filter(function(x){ return !x.numero || !x.control; }).length;
     var meses = Array.from(new Set(d.documentos.map(function(x){ return x.fechaEmision.slice(0,7); }))).sort();
     h += '<p><b>' + t.documentos + ' documentos</b> · ' + d.documentos.reduce(function(n,x){ return n+x.pagoIds.length; },0) + ' cobros incluidos · '
-      + d.pendientes.length + ' cobros sin incluir (pendientes de cuota o sin ingreso facturable).</p>'
+      + d.pendientes.length + (historico ? ' cobros excluidos en la conciliación aprobada.</p>' : ' cobros sin incluir (pendientes de cuota o sin ingreso facturable).</p>')
       + '<p>Exento: <b>' + monto(t.exento) + '</b> · Base gravada: <b>' + monto(t.base) + '</b> · IVA: <b>' + monto(t.iva)
-      + '</b> · IGTF: <b>' + monto(t.igtf) + '</b> · Total: <b>' + monto(t.total) + '</b></p>'
-      + '<p>Fechas de emisión previstas en ' + esc(meses.join(', ')) + '. Tasas de esas fechas, conservadas con el detalle. El mes de los cobros y el mes fiscal pueden diferir.</p>'
+      + '</b> · IGTF: <b>' + (historico ? 'no informado en este Excel' : monto(t.igtf)) + '</b> · Total: <b>' + monto(t.total) + '</b></p>'
+      + (historico ? '<p><span class="bdg b-g">Octubre declarado · Excel conservado</span> Importes y tasas originales de ' + esc(d.fuenteDeclarada.archivo) + ', hoja ' + esc(d.fuenteDeclarada.hoja) + '. Aprobado por Jesús el 10/12/2026. Las fechas previstas de emisión se muestran aparte y no cambian los importes históricos.</p>'
+        : '<p>Fechas de emisión previstas en ' + esc(meses.join(', ')) + '. Tasas de esas fechas, conservadas con el detalle. El mes de los cobros y el mes fiscal pueden diferir.</p>')
       + (sinNumero ? '<p><span class="bdg b-a">' + sinNumero + ' pendientes de emisión fiscal</span> La vista previa no reserva números ni acredita una emisión ante la imprenta.</p>'
         : '<p><span class="bdg b-g">Numeración vinculada</span> Administración registró los números y controles de las facturas emitidas.</p>');
     if(reg) h += '<p>Revisión ' + reg.cabecera.revision + ' · guardada por ' + esc(reg.cabecera.por) + '. ' + esc(reg.cabecera.motivo) + '</p>';
-    if(vencidas) h += '<p role="alert"><span class="bdg b-r">Revisar fechas</span> ' + vencidas + ' fechas quedaron fuera de los 45 días. Se conserva el precierre; administración debe revisar fechas y tasas antes de emitir.</p>';
+    if(faltaConciliar) h += '<p role="alert"><span class="bdg b-r">Pendiente de conciliar</span> Esta revisión usa el cálculo anterior. Administración debe conciliarla con el Excel declarado antes de exportar.</p>';
+    if(historico && d.fuenteDeclarada.diferenciaRedondeoIVA) h += '<p>Se conserva la precisión original del Excel: el IVA total declarado es ' + monto(t.iva) + '. Sumar el IVA ya redondeado a dos decimales por documento produce una diferencia de ' + monto(d.fuenteDeclarada.diferenciaRedondeoIVA) + ', aceptada previamente por Jesús. No se agrega un ajuste a ninguna factura.</p>';
+    if(historico && d.fuenteDeclarada.diferenciaComponentes) h += '<p>El total también conserva la suma con precisión original. Al sumar los componentes ya redondeados se obtiene una diferencia de ' + monto(Math.abs(d.fuenteDeclarada.diferenciaComponentes)) + '.</p>';
+    if(vencidas) h += '<p role="alert"><span class="bdg b-r">Revisar fechas</span> ' + vencidas + ' fechas quedaron fuera de los 45 días. ' + (historico ? 'Administración debe revisar las fechas de emisión; los importes y tasas declarados se conservan.' : 'Se conserva el precierre; administración debe revisar fechas y tasas antes de emitir.') + '</p>';
     if(reg && CV18.cambios(d)) h += '<p role="alert"><span class="bdg b-a">Cambios posteriores</span> Los cobros actuales difieren de la copia guardada. Los reportes siguen usando el precierre.</p>';
     if(d.pendientes.length) h += '<details><summary>Ver cobros no incluidos (' + d.pendientes.length + ')</summary><p>' + esc(d.pendientes.join(', ')) + '</p></details>';
     h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">'
@@ -66,7 +71,7 @@ var CV18UI = (function(){
   async function preparar(){
     if(ocupado || !puede()) return;
     ocupado = true;
-    try{ toast('Preparando las operaciones y las tasas de emisión…','info');
+    try{ toast(periodoActual() === '2026-10' ? 'Leyendo el detalle del Excel declarado…' : 'Preparando las operaciones y las tasas de emisión…','info');
       var p = periodoActual(); borradores[p] = await CV18.preparar(p); repintar();
     }catch(e){ toast(e.message,'error'); }finally{ ocupado = false; }
   }
@@ -74,6 +79,7 @@ var CV18UI = (function(){
     if(ocupado || !puede()) return;
     var p = periodoActual(), c = CV18.leer(p), d = nuevo || borradores[p];
     if(!d || c.cargando || c.error) return;
+    if(p === '2026-10' && d.criterio !== 'excel-declarado'){ toast('Prepara octubre desde el Excel declarado.','error'); return; }
     if(CV18.cambios(d)){ toast('Los cobros cambiaron desde que preparaste la vista. Prepara y revisa el listado de nuevo.','error'); return; }
     if(!confirm('Guardar el precierre de ' + p + ': ' + d.totales.documentos + ' documentos, IVA ' + monto(d.totales.iva) + ', total ' + monto(d.totales.total)
       + '.\n\nQuedan fuera ' + d.pendientes.length + ' cobros sin factura preparada. Se bloquearán los movimientos de los usuarios en ese mes. Las revisiones administrativas conservarán historial. No se emitirán facturas.\n\n¿Guardar?')) return;
@@ -93,6 +99,7 @@ var CV18UI = (function(){
   async function vincular(){
     if(ocupado || !isAdminUser()) return;
     var p = periodoActual(), d = datos(p), id = prompt('ID de la operación del listado cuya factura YA fue emitida:');
+    if(p === '2026-10' && d.criterio !== 'excel-declarado'){ toast('Concilia octubre con el Excel declarado antes de vincular facturas.','error'); return; }
     if(!id) return;
     var x = d.documentos.find(function(o){ return o.id === id.trim(); });
     if(!x){ toast('No se encontró esa operación.','error'); return; }
@@ -108,6 +115,7 @@ var CV18UI = (function(){
     if(c.error){ toast(c.error,'error'); return; }
     var d = c.registro ? c.registro.datos : borradores[p];
     if(!d){ toast('Prepara primero la vista previa.','error'); return; }
+    if(p === '2026-10' && d.criterio !== 'excel-declarado'){ toast('Octubre debe conciliarse con el Excel declarado antes de exportar.','error'); return; }
     var nombre = 'PAGASI18_' + p + (c.registro ? '_precierre_r' + c.registro.cabecera.revision : '_VISTA_PREVIA');
     if(tipo === 'quickbooks'){
       if(!c.registro || d.documentos.some(function(x){ return !x.numero || !x.control; })){
@@ -136,6 +144,10 @@ var CV18UI = (function(){
       + '<p>Exento ' + monto(d.totales.exento) + ' · Base ' + monto(d.totales.base) + ' · IVA ' + monto(d.totales.iva) + ' · Total ' + monto(d.totales.total) + '</p>' + tabla(d,true),{horizontal:true});
     var D = {empresa:getEmpresa(),st:{periodo:p,resumenDe:'MES'},filas:CV18.filasLibro(d),calc:lbVentasCalculo(CV18.filasLibro(d),p,'MES'),filtrado:false};
     D.calc.totalMes = D.filas.length;
+    if(d.fuenteDeclarada){
+      D.calc.controles[0] = {concepto:'Conciliación con el Excel declarado, conservando su precisión original',estado:'CUADRA'};
+      D.calc.controles.push({concepto:'Redondeo de componentes: se conserva el original, sin ajuste a facturas',estado:monto(Math.abs(d.fuenteDeclarada.diferenciaComponentes || 0))});
+    }
     var hoja = lbHojaExcel('ventas',D);
     hoja.rows[2][0].v = 'PRECIERRE · ' + hoja.rows[2][0].v;
     hoja.rows.forEach(function(row){ row.forEach(function(cell,i){
@@ -144,10 +156,13 @@ var CV18UI = (function(){
     }); });
     // Conservar las posiciones de los merges del libro existente.
     hoja.rows.push([{v:'PRECIERRE · Las operaciones sin número y control siguen pendientes de emisión fiscal. Mes de cobros: ' + p,s:'nota'}]);
+    if(d.fuenteDeclarada) hoja.rows.push([{v:'FUENTE: ' + d.fuenteDeclarada.archivo + ' · ' + d.fuenteDeclarada.hoja + '. Tasas e importes originales, IVA aparte. Se conserva la precisión del Excel declarado; no se distribuyen ajustes de céntimos.',s:'nota'}]);
     var detalle = {name:'Detalle del precierre',cols:[24,34,18,18,16,16,16,16,16,16],rows:[
       ['Operación','Cobros incluidos','Fecha último cobro','Emisión prevista','Tasa Bs','Moneda referencia','Fecha tasa','Factura','Control','Total Bs']
     ].concat(d.documentos.map(function(x){ return [x.id,x.pagoIds.join(', '),x.fechaCobro,x.fechaEmision,x.tasa,x.tasaMoneda,x.tasaFecha,x.numero,x.control,{v:x.total,s:'montoSimple'}]; }))};
-    return xlsxEscribir(nombre + '_Libro_Bs.xlsx',[hoja,detalle]);
+    var hojas = [hoja,detalle];
+    if(d.fuenteDeclarada) hojas.push({name:'Tasas del Excel',cols:[24,24,18,20],rows:[['Operación','Cobro incluido','Fecha original','Tasa original Bs']].concat(d.documentos.flatMap(function(x){ return x.tasasOriginales.map(function(t){ return [x.id,t.pagoId,t.fecha,t.tasa]; }); }))});
+    return xlsxEscribir(nombre + '_Libro_Bs.xlsx',hojas);
   }
   return {panel:panel,repintar:repintar,periodo:periodo,preparar:preparar,guardar:guardar,revisar:revisar,vincular:vincular,exportar:exportar,
     actualizar:function(){ CV18.leer(periodoActual(),true); repintar(); },

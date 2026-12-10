@@ -46,5 +46,14 @@ const {doc,setDoc,getDoc,deleteDoc,updateDoc,writeBatch,serverTimestamp} = requi
     console.log('OK   número y control inmutables; al numerar todo se cierra y ya no se recalcula');
     await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),'precierresVentas18/2026-10')));
     console.log('OK   una sesión sin autenticar no lee el cierre');
+    await env.withSecurityRulesDisabled(async c=>{
+      const db=c.firestore();
+      await setDoc(doc(db,'config/ventas18-fuente-2026-10'),{datos:'detalle privado',sha256Datos:'prueba'});
+      await setDoc(doc(db,'usuarios/vendedor'),{rol:'Vendedor Concesionario',concesionarios:['C1']});
+    });
+    await assertSucceeds(getDoc(doc(contador,'config/ventas18-fuente-2026-10')));
+    await assertFails(setDoc(doc(admin,'config/ventas18-fuente-2026-10'),{datos:'alterado'}));
+    await assertFails(getDoc(doc(env.authenticatedContext('vendedor').firestore(),'config/ventas18-fuente-2026-10')));
+    console.log('OK   la fuente declarada solo la leen internos y ni un administrador la altera desde el navegador');
   }finally{ await env.cleanup(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

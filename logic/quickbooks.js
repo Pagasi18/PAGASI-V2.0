@@ -485,17 +485,17 @@ var QB_ITEM_RUTA = {
   'INGRESOS POR PAGASI PROTEC': 'Service ( 60 ):INGRESOS POR PAGASI PROTEC'
 };
 var QB_ITEM_IVA_PREFIJO = 'Service ( 60 ):', QB_ITEM_IVA_DESC = 'IVA DEBITO FISCAL';
-function qbLineasArchivo(lineas){
+function qbLineasArchivo(lineas, precisionFuente){
   var out = [];
   (lineas || []).forEach(function(l){
-    var iva = _qbR2(l.iva);
+    var iva = precisionFuente ? Number(l.iva) : _qbR2(l.iva);
     out.push({ item: QB_ITEM_RUTA[l.servicio] || l.servicio, desc: l.desc, monto: l.monto });
     if(iva > 0.004) out.push({ item: QB_ITEM_IVA_PREFIJO + l.codigo, desc: QB_ITEM_IVA_DESC, monto: iva });
   });
   return out;
 }
 function _qbFilasFactura(d){
-  return qbLineasArchivo(d.lineas).map(function(l, i){
+  return qbLineasArchivo(d.lineas,d.precisionFuente).map(function(l, i){
     var cab = i === 0;
     return [d.numero, cab ? d.cliente : '', cab ? _qbDMY(d.fecha) : '', cab ? _qbDMY(d.vence) : '', cab ? QB_TERMINOS : '', l.item, l.desc, 1, l.monto, l.monto, QB_SIN_IVA, 0,
       cab ? QB_MONEDA : '', cab ? _qbDMY(d.servicio) : '', cab ? d.nota : ''];

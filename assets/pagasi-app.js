@@ -2641,6 +2641,16 @@ DB.getRecursos = function(){ if(!db) return Promise.resolve([]); return db.colle
 DB.getQuickbooks = function(){ if(!db) return Promise.resolve(null); return db.collection('config').doc('quickbooks').get().then(function(d){ return d.exists ? d.data() : null; }); };   // si falla, rechaza: la pantalla avisa y reintenta
 // Precierres de ventas de 18: cabecera pequeña y contenido fragmentado, porque un
 // mes completo puede superar 1 MiB. Cada revisión se publica en UNA transacción.
+DB.getFuenteVentas18 = async function(periodo){
+  if(!db) throw new Error('Sin conexión para verificar el Excel declarado.');
+  var s = await db.collection('config').doc('ventas18-fuente-' + periodo).get({source:'server'});
+  if(!s.exists) throw new Error('Aún no está disponible el Excel declarado de octubre. No se recalcularán otras cifras.');
+  var x = s.data(), esperado = '7b6db484fbed548c8dfc2be8a8489afb2d71f05ab6bc41de6d1402fb3980c676';
+  var digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x.datos));
+  var hash = Array.from(new Uint8Array(digest)).map(function(n){ return n.toString(16).padStart(2,'0'); }).join('');
+  if(periodo !== '2026-10' || hash !== esperado || x.sha256Datos !== esperado) throw new Error('El detalle no coincide con el Excel aprobado.');
+  var f = JSON.parse(x.datos); f.sha256Datos = hash; return f;
+};
 DB.getPrecierreVentas18 = async function(periodo){
   if(!db) throw new Error('Sin conexión con la base de datos.');
   var ref = db.collection('precierresVentas18').doc(periodo), h = await ref.get({source:'server'});

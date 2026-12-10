@@ -11,7 +11,7 @@ const run = f => vm.runInContext(src(f),g,{filename:f});
 const pro = src('logic/contratos-protect.js'); vm.runInContext(pro.slice(0,pro.indexOf('function _protectDatos')),g);
 ['logic/metodologia.js','logic/credito-ledger.js'].forEach(run);
 const rep = src('logic/reportes.js'); vm.runInContext(rep.slice(rep.indexOf('var _DF_SERVICIOS_HASTA'),rep.indexOf('// motos y total son los que ya usa el dashboard')),g);
-['logic/quickbooks.js','logic/tasas.js','logic/imprenta-modelo-18.js','logic/imprenta-ensayo-18.js','logic/cierre-ventas18.js'].forEach(run);
+['logic/quickbooks.js','logic/tasas.js','logic/imprenta-modelo-18.js','logic/imprenta-ensayo-18.js','logic/ventas18-declarado.js','logic/cierre-ventas18.js'].forEach(run);
 const c = {id:'CRED-100',cli:'CLIENTE PRUEBA',clienteId:1,fecha:'2026-09-01',estado:'activo',precio:1000,ini:400,cuotaQ:50,totalCuotas:24,total:1200};
 const p = (id,fecha,monto,extra) => Object.assign({id,fecha,monto,cred:c.id,estado:'confirmado',metodo:'Binance'},extra);
 const datos = {creds:[c],clientes:[{id:1,nombre:c.cli,cedula:'V-12345678'}],facturas:[],pagos:[
@@ -67,3 +67,39 @@ const f = cv.calcular(conIva,'2026-10','2026-12-09',tasas,[],[]);
 assert(f.totales.iva > 0); assert.equal(f.totales.iva,Math.round(f.totales.base*0.16*100)/100);
 assert.equal(Math.round(f.documentos[0].lineas.reduce((s,l)=>s+l.monto+l.iva,0)*100),Math.round(f.totales.total*100));
 console.log('OK   Protect e IVA al centavo coinciden entre modelo fiscal, libro y QuickBooks');
+
+// Octubre declarado: tasas y componentes originales, sin dividir otra vez el
+// Protect entre 1,16 ni sustituir las tasas por las de la emisión futura.
+const fuente = {version:1,proyecto:'pagasi-v2',periodo:'2026-10',criterio:'excel-declarado',archivo:'Original.xlsx',hoja:'Reporte',
+  aprobadoPor:'Contador',aprobadoEl:'2026-12-10',sha256Archivo:'prueba',
+  columnas:['fecha','id','cred','cliente','cuenta','monto','capitalUSD','tasa','capitalBs','interesBs','protectBs','otrosBs','ivaBs'],
+  filas:[['2026-10-01','P1','CRED-1','Cliente','Banco','50','20','100','2000','2.333','1.025','1.222','.164'],
+    ['2026-10-03','P2','CRED-1','Cliente','Banco','50','20','200','4000','2.333','1.025','1.222','.164']],
+  grupos:[['P1',['P1']],['P2',['P2']]],excluidos:[],totalesDeclarados:{base:'2.05',iva:'.33',exento:'7.11',total:'9.49'}};
+const de=g.Ventas18Declarado.preparar(fuente,{hoy:'2026-12-10'});
+assert.equal(de.totales.base,2.05);assert.equal(de.totales.iva,.33);assert.equal(de.documentos[0].base,1.025);
+assert.equal(de.documentos[0].tasa,100);assert.equal(de.documentos[1].tasa,200);
+assert.equal(de.fuenteDeclarada.diferenciaRedondeoIVA,.01);
+assert.equal(JSON.stringify(g.Ventas18Declarado.preparar(fuente,{hoy:'2027-01-10'}).totales),JSON.stringify(de.totales));
+console.log('OK   octubre conserva el Excel declarado, su precisión y tasas aunque cambie la fecha de emisión');
+const bq=cv.filasQuickbooks(de),lb=cv.filasLibro(de);
+assert.equal(Math.round(bq.filter(r=>r[6]==='IVA DEBITO FISCAL').reduce((s,r)=>s+r[9],0)*100),33);
+assert.equal(Math.round(lb.reduce((s,r)=>s+r.iva,0)*100),33);
+assert.equal(lb[0].fechaDoc,'2026-10-01');assert.equal(lb[0].quincena,1);
+assert(de.documentos.every(d=>d.igtfNoInformado&&d.igtf===0));
+console.log('OK   libro y plantilla QuickBooks conservan el IVA original completo y el período declarado');
+const dup=JSON.parse(JSON.stringify(fuente));dup.grupos.push(['P1',['P1']]);assert.throws(()=>g.Ventas18Declarado.preparar(dup,{hoy:'2026-12-10'}),/repetido/);
+assert.throws(()=>g.Ventas18Declarado.preparar(fuente,{hoy:'2026-12-10',excluidos:['P1']}),/repetido/);
+const incompleta=JSON.parse(JSON.stringify(fuente));incompleta.grupos.pop();incompleta.excluidos=['P2'];assert.throws(()=>g.Ventas18Declarado.preparar(incompleta,{hoy:'2026-12-10'}),/omitir base ni IVA/);
+console.log('OK   no duplica cobros entre meses ni omite IVA o base del Excel');
+if(process.env.PAGASI_FUENTE_OCTUBRE){
+  const real=JSON.parse(fs.readFileSync(process.env.PAGASI_FUENTE_OCTUBRE,'utf8'));
+  const salida=g.Ventas18Declarado.preparar(real,{hoy:'2026-12-10'}),filasQB=cv.filasQuickbooks(salida);
+  assert.equal(salida.totales.base,Number(real.totalesDeclarados.base));assert.equal(salida.totales.iva,Number(real.totalesDeclarados.iva));
+  const incluidos=real.grupos.flatMap(g=>g[1]);
+  assert.equal(salida.documentos.length,real.grupos.length);assert.equal(salida.documentos.reduce((s,d)=>s+d.pagoIds.length,0),incluidos.length);
+  assert.equal(new Set(salida.documentos.flatMap(d=>d.pagoIds)).size,incluidos.length);
+  assert.equal(Math.round(filasQB.filter(r=>r[6]==='IVA DEBITO FISCAL').reduce((s,r)=>s+r[9],0)*100),Math.round(Number(real.totalesDeclarados.iva)*100));
+  assert.equal(Math.round(filasQB.reduce((s,r)=>s+r[9],0)*100),Math.round(salida.totales.total*100));
+  console.log('OK   Excel real: cobros, documentos, base e IVA coinciden con la fuente aprobada, también en QuickBooks');
+}
