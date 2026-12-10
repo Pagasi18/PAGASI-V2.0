@@ -27,7 +27,7 @@ const servidor=http.createServer((req,res)=>{
     S.clientes=[{id:1,nombre:'CLIENTE PRUEBA',cedula:'V-12345678'}];
     S.pagos=[{id:'PAG-PRUEBA',cred:'CRED-100',fecha:'2026-10-30',monto:50,estado:'confirmado',metodo:'Binance'}];S.facturas=[];
     window.__precierre=null;window.__exportaciones=[];
-    DB.getPrecierreVentas18=async()=>window.__precierre&&JSON.parse(JSON.stringify(window.__precierre));
+    DB.getPrecierreVentas18=async p=>p==='2026-10'&&window.__precierre ? JSON.parse(JSON.stringify(window.__precierre)) : null;
     DB.getPrecierresVentas18Anteriores=async()=>[];
     DB.getFuenteVentas18=async()=>({version:1,proyecto:'pagasi-v2',periodo:'2026-10',criterio:'excel-declarado',archivo:'Excel de prueba',hoja:'Reporte',aprobadoPor:'Contador',aprobadoEl:'2026-12-10',sha256Archivo:'prueba',
       columnas:['fecha','id','cred','cliente','cuenta','monto','capitalUSD','tasa','capitalBs','interesBs','protectBs','otrosBs','ivaBs'],
@@ -53,14 +53,38 @@ const servidor=http.createServer((req,res)=>{
    assert(exportacion.hojas[0].rows.flat().some(c=>c==='Bolívares (VES)'||(c&&c.v==='Bolívares (VES)')));
    await page.evaluate(()=>{S.reportesTab='quickbooks';S.qbVista='facturas';document.getElementById('cnt').innerHTML=_renderQuickBooks();});
    assert(await page.locator('#cv18-panel').innerText().then(s=>s.includes('1 documentos')&&s.includes('Bs 2.500,00')));
+   await page.evaluate(()=>{S.reportesTab='imprentaensayo';nav('reportes');});
+   await page.getByRole('button',{name:'Estado',exact:true}).click();
+   await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('Pendiente de número fiscal vinculado'));
+   await page.getByRole('button',{name:'Ver estado del lote',exact:true}).click();
+   await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('1 pendientes de vincular'));
+   await page.locator('#cv18-panel input[type=month]').fill('2026-11');
+   await page.waitForFunction(()=>document.getElementById('cv18-panel').dataset.periodo==='2026-11');
+   await page.getByRole('button',{name:'Ver estado del lote',exact:true}).click();
+   await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('para ver las operaciones de 2026-11'));
+   await page.locator('#cv18-panel input[type=month]').fill('2026-10');
+   await page.evaluate(()=>{S.reportesTab='quickbooks';S.qbVista='facturas';document.getElementById('cnt').innerHTML=_renderQuickBooks();});
    await page.evaluate(()=>{__precierre.datos.documentos[0].numero='0000000585';__precierre.datos.documentos[0].control='00-585';__precierre.cabecera.estado='cerrado';});
    await page.getByRole('button',{name:'Actualizar lectura',exact:true}).click();await page.waitForFunction(()=>document.getElementById('cv18-panel').innerText.includes('0000000585'));
    await page.getByRole('button',{name:'Excel para QuickBooks en Bs',exact:true}).click();
    await page.waitForFunction(()=>window.__exportaciones.length===2);
    const qb=await page.evaluate(()=>window.__exportaciones[1]);assert.equal(qb.hojas[0].rows[1][0],'0000000585');assert.equal(qb.hojas[0].rows[1][12],'VES');
+   await page.evaluate(()=>{
+     firebase.auth().currentUser.getIdToken = async()=> 'token-de-prueba';
+     const fetchOriginal = window.fetch;
+     window.fetch = async (url,opts)=>{
+       if(!String(url).includes('pagasi18-imprenta')) return fetchOriginal(url,opts);
+       window.__consultaImprenta = JSON.parse(opts.body);
+       return {ok:true,json:async()=>({ok:true,respuesta:{mensaje:'Emitida',resultado:{numeroControl:'00-585'}}})};
+     };
+     S.reportesTab='imprentaensayo';nav('reportes');
+   });
+   await page.getByRole('button',{name:'Estado',exact:true}).click();
+   await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('Factura 0000000585 · Emitida'));
+   assert.deepEqual(await page.evaluate(()=>[__consultaImprenta.accion,__consultaImprenta.datos.numeroDocumento]),['estado','0000000585']);
    await page.screenshot({path:path.join(out,'precierre-'+ancho+'.png'),fullPage:true});
    assert.deepEqual(errores,[]);
-   console.log('OK   '+ancho+'px: preparar, guardar, buscar, libro y QuickBooks en Bs; mismo número y sin errores de navegador');
+   console.log('OK   '+ancho+'px: precierre, exportación, cambio de mes, estado del lote y consulta HKA simulada por cobro');
    await contexto.close();
   }
  }finally{await navegador.close();servidor.close();}

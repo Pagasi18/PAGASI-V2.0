@@ -1,10 +1,13 @@
-// Vista compartida del libro de ventas y de las facturas de QuickBooks de 18.
+// Vista compartida de las operaciones de ventas de PAGASI 18.
 var CV18UI = (function(){
   var borradores = Object.create(null), ocupado = false;
   function esc(s){ return _lbEsc(s); }
   function monto(x){ return 'Bs ' + Number(x || 0).toLocaleString('es-VE',{minimumFractionDigits:2,maximumFractionDigits:2}); }
   function puede(){ return isAdminUser() || hasModuleAccess('conta'); }
-  function periodoActual(){ return S.reportesTab === 'quickbooks' ? _qbEstado().periodo : _lbEstado('ventas').periodo; }
+  function periodoActual(){
+    if(S.reportesTab === 'imprentaensayo') return CV18.activo(S.lbPeriodo) ? S.lbPeriodo : '2026-10';
+    return S.reportesTab === 'quickbooks' ? _qbEstado().periodo : _lbEstado('ventas').periodo;
+  }
   function repintar(){
     if(typeof document === 'undefined') return;
     var el = document.getElementById('cv18-panel');
@@ -15,11 +18,15 @@ var CV18UI = (function(){
     return c.registro ? c.registro.datos : borradores[periodo];
   }
   function tabla(d, imprimir){
+    var imprenta = !imprimir && S.reportesTab === 'imprentaensayo';
     var q = imprimir ? '' : String(S.cv18Buscar || '').toLowerCase().trim();
     var ds = d.documentos.filter(function(x){ return !q || [x.id,x.numero,x.control,x.cred,x.cliente,x.rif].join(' ').toLowerCase().includes(q); });
     var filas = ds.map(function(x){ return '<tr>' + [x.numero || 'Pendiente',x.control || 'Pendiente',x.id,x.cliente,x.cred,
       _lbFechaVE(x.fechaCobro),_lbFechaVE(x.fechaEmision),(x.tasa == null ? 'Varias, según Excel' : Number(x.tasa).toLocaleString('es-VE',{maximumFractionDigits:8}) + ' (' + x.tasaMoneda.toUpperCase() + ')'),
-      monto(x.exento),monto(x.base),monto(x.iva),monto(x.igtf),monto(x.total)].map(function(v){ return '<td style="padding:6px;border:1px solid var(--rim);white-space:nowrap">' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('');
+      monto(x.exento),monto(x.base),monto(x.iva),monto(x.igtf),monto(x.total)].map(function(v,i){
+        var accion = imprenta && i === 2 ? ' <button class="btn btn-g btn-sm" data-operacion="' + esc(x.id) + '" onclick="EnsayoImprenta18.estado(this.dataset.operacion)">Estado</button>' : '';
+        return '<td style="padding:6px;border:1px solid var(--rim);white-space:nowrap">' + esc(v) + accion + '</td>';
+      }).join('') + '</tr>'; }).join('');
     return '<p>' + ds.length + ' de ' + d.documentos.length + ' documentos. Los totales corresponden al período completo.</p>'
       + '<div style="overflow:auto;max-height:' + (imprimir ? 'none' : '520px') + '"><table style="border-collapse:collapse;font-size:11px;width:100%"><thead><tr>'
       + ['Factura','Control','Operación','Cliente','Crédito','Último cobro','Emisión prevista','Tasa Bs','Exento Bs','Base Bs','IVA Bs','IGTF Bs','Total Bs'].map(function(v){ return '<th style="padding:7px;border:1px solid var(--rim);text-align:left">' + v + '</th>'; }).join('') + '</tr></thead><tbody>' + filas + '</tbody></table></div>';
@@ -29,7 +36,7 @@ var CV18UI = (function(){
     var h = '<section id="cv18-panel" data-periodo="' + esc(periodo) + '" class="card" style="margin-bottom:14px" data-noi18n>'
       + '<div class="ch"><div><div class="ct">Libro de ventas · PAGASI 18</div><div class="cs">Mismas operaciones para el libro y QuickBooks · bolívares</div></div>'
       + '<span class="bdg ' + (reg ? 'b-a' : 'b-b') + '">' + (reg ? (reg.cabecera.estado === 'cerrado' ? 'Cerrado' : 'Precierre guardado') : 'Vista previa') + '</span></div>'
-      + '<label>Mes de los cobros <input class="fi" type="month" value="' + esc(periodo) + '" onchange="CV18UI.periodo(this.value)"></label>';
+      + '<label>Mes de los cobros <input class="fi" type="month"' + (S.reportesTab === 'imprentaensayo' ? ' min="2026-10"' : '') + ' value="' + esc(periodo) + '" onchange="CV18UI.periodo(this.value)"></label>';
     if(c.cargando) return h + '<p>Consultando el precierre en el servidor…</p></section>';
     if(c.error) return h + '<p role="alert">No se pudieron verificar las cifras guardadas: ' + esc(c.error) + '</p><button class="btn btn-g" onclick="CV18UI.actualizar()">Reintentar</button></section>';
     if(!d) return h + '<p>' + (periodo === '2026-10' ? 'Octubre conserva los importes y las tasas del Excel declarado aprobado por Jesús. No se recalcula con tasas de emisión ni se extrae nuevamente el IVA.' : 'Prepara el listado del período para revisar todas las operaciones pendientes de emisión. No se toman los recibos de caja como facturas fiscales.') + '</p>'
@@ -66,6 +73,7 @@ var CV18UI = (function(){
   }
   function periodo(v){
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return;
+    if(S.reportesTab === 'imprentaensayo' && !CV18.activo(v)){ toast('Imprenta muestra períodos desde octubre de 2026.','info'); repintar(); return; }
     S.lbPeriodo = v; S.qbPeriodo = v; S.cv18Buscar = ''; nav('reportes');
   }
   async function preparar(){
@@ -164,7 +172,7 @@ var CV18UI = (function(){
     if(d.fuenteDeclarada) hojas.push({name:'Tasas del Excel',cols:[24,24,18,20],rows:[['Operación','Cobro incluido','Fecha original','Tasa original Bs']].concat(d.documentos.flatMap(function(x){ return x.tasasOriginales.map(function(t){ return [x.id,t.pagoId,t.fecha,t.tasa]; }); }))});
     return xlsxEscribir(nombre + '_Libro_Bs.xlsx',hojas);
   }
-  return {panel:panel,repintar:repintar,periodo:periodo,preparar:preparar,guardar:guardar,revisar:revisar,vincular:vincular,exportar:exportar,
+  return {panel:panel,repintar:repintar,periodo:periodo,periodoActual:periodoActual,datos:datos,preparar:preparar,guardar:guardar,revisar:revisar,vincular:vincular,exportar:exportar,
     actualizar:function(){ CV18.leer(periodoActual(),true); repintar(); },
     buscar:function(v){ S.cv18Buscar = v; var el = document.getElementById('cv18-tabla'); if(el) el.innerHTML = tabla(datos(periodoActual()),false); }};
 })();

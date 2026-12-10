@@ -526,17 +526,14 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
     buscar('0000000585', ensayo.filas) === ensayo.filas[0] && buscar('COMPLETA', ensayo.filas) === ensayo.filas[0] &&
     buscar('previo', ensayo.filas) === null);
   vista.isAdminUser = () => true;
-  const html = vista.EnsayoImprenta18.renderizar(datos);
-  ok('ensayo 18: abono excluido visible, texto escapado y controles de emisión claramente bloqueados', html.includes('Talonario excluido') &&
-    html.includes('&lt;Cliente de prueba&gt;') && !html.includes('<Cliente de prueba>') && /disabled[^>]*>Emitir esta factura/.test(html) &&
-    /disabled[^>]*>Emitir pendientes en lote/.test(html));
-  ok('imprenta 18: controles de PAGASI 26 con un solo campo y sin número DEMO',
-    ['N° de factura o del cobro','Probar conexión','Ver la factura','Ensayo: totales por mes','Consultar estado','>PDF<'].every(s=>html.includes(s)) &&
-    !html.includes('autorizado en DEMO') && !html.includes('factura ficticia'));
+  vista.CV18UI = {periodoActual:()=> '2026-11',panel:p=> '<div>Precierre ' + p + '</div>'};
+  const html = vista.EnsayoImprenta18.renderizar();
+  ok('imprenta 18: usa el precierre del mes seleccionado y muestra el motivo por el que no hay envío',
+    ['Precierre 2026-11','Emisión en lote deshabilitada','Ver estado del lote','Consultar estado','Vincular factura ya emitida'].every(s=>html.includes(s)));
   vista.isAdminUser = () => false;
-  const lector = vista.EnsayoImprenta18.renderizar(datos);
-  ok('imprenta 18: quien no es administrador puede ver el ensayo pero no consultar al proveedor',
-    lector.includes('Ver la factura') && !lector.includes('Consultar estado') && !lector.includes('Probar conexión'));
+  const lector = vista.EnsayoImprenta18.renderizar();
+  ok('imprenta 18: el lector puede consultar el estado local y los controles de conexión son de administración',
+    lector.includes('Consultar estado') && !lector.includes('Probar conexión') && !lector.includes('PDF oficial'));
   ok('ensayo 18: deja intactos los datos y la función de QuickBooks', JSON.stringify(datos) === antes && vista.qbFacturas === quickbooks);
 }
 

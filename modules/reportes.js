@@ -968,7 +968,7 @@ PG.reportes = function(){
 
   ${tab==='quickbooks' ? (typeof _renderQuickBooks==='function' ? _renderQuickBooks() : '') : ''}
 
-  ${tab==='imprentaensayo' ? EnsayoImprenta18.renderizar({creds:_SCREDS, pagos:_SPAGOS, facturas:S.facturas || [], clientes:S.clientes || []}) : ''}
+  ${tab==='imprentaensayo' ? EnsayoImprenta18.renderizar() : ''}
 
   ${tab==='contador' ? _renderTabContador({
     pagosConf, credsActivos, credsMora, credsComp,
