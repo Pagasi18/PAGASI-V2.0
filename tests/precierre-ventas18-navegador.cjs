@@ -52,7 +52,8 @@ const servidor=http.createServer((req,res)=>{
    const exportacion=await page.evaluate(()=>window.__exportaciones[0]);
    assert(exportacion.hojas[0].rows.flat().some(c=>c==='Bolívares (VES)'||(c&&c.v==='Bolívares (VES)')));
    await page.evaluate(()=>{S.reportesTab='quickbooks';S.qbVista='facturas';document.getElementById('cnt').innerHTML=_renderQuickBooks();});
-   assert(await page.locator('#cv18-panel').innerText().then(s=>s.includes('1 documentos')&&s.includes('Bs 2.500,00')));
+   await page.getByText('07 · Control de financiamiento',{exact:true}).waitFor();
+   assert.equal(await page.locator('#cv18-panel').count(),0);
    await page.evaluate(()=>{S.reportesTab='imprentaensayo';nav('reportes');});
    await page.getByRole('button',{name:'Estado',exact:true}).click();
    await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('Pendiente de número fiscal vinculado'));
@@ -63,7 +64,7 @@ const servidor=http.createServer((req,res)=>{
    await page.getByRole('button',{name:'Ver estado del lote',exact:true}).click();
    await page.waitForFunction(()=>document.getElementById('imp18-salida').textContent.includes('para ver las operaciones de 2026-11'));
    await page.locator('#cv18-panel input[type=month]').fill('2026-10');
-   await page.evaluate(()=>{S.reportesTab='quickbooks';S.qbVista='facturas';document.getElementById('cnt').innerHTML=_renderQuickBooks();});
+   await page.evaluate(()=>{S.reportesTab='libroventas';S.lbPeriodo='2026-10';nav('reportes');});
    await page.evaluate(()=>{__precierre.datos.documentos[0].numero='0000000585';__precierre.datos.documentos[0].control='00-585';__precierre.cabecera.estado='cerrado';});
    await page.getByRole('button',{name:'Actualizar lectura',exact:true}).click();await page.waitForFunction(()=>document.getElementById('cv18-panel').innerText.includes('0000000585'));
    await page.getByRole('button',{name:'Excel para QuickBooks en Bs',exact:true}).click();

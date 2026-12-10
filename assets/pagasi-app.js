@@ -2729,7 +2729,27 @@ DB.anotarDescargaQuickbooks = function(clave, reg){
   if(clave){ o.porClave = {}; o.porClave[clave] = r; o.porArchivo = {}; o.porArchivo[reg.tipo] = r; }
   return _dbSilent(function(){ return db.collection('config').doc('quickbooks').set(o, { merge: true }); });
 };
-// N° de factura correlativo (el contador, 16-nov-2026; solo lo usa PAGASI 26). Los números viven en
+DB.getCierresCompras = function(){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return db.collection('config').doc('cierres').get().then(function(doc){ return doc.exists ? (doc.data().meses || {}) : {}; });
+};
+DB.guardarCierresCompras = function(meses){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return db.collection('config').doc('cierres').set({ meses: meses }, { merge: true });
+};
+DB.getControlQuickbooks = function(periodo){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return db.collection('config').doc('qb-control-' + periodo).get().then(function(doc){ return doc.exists ? doc.data() : {}; });
+};
+DB.guardarControlQuickbooks = function(periodo, datos){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return db.collection('config').doc('qb-control-' + periodo).set(datos, { merge: true });
+};
+DB.reservarTransferenciasQuickbooks = function(periodo, asientos){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return qbControlReservarTransferencias(db, periodo, asientos);
+};
+// N° de factura correlativo para QuickBooks. Los números viven en
 // contadores/facturas-AAAA ({ ultimo, nros: { idDelPago: n } }) y el último dado en contadores/facturas: ahí las Reglas
 // no dejan borrar ni bajar "ultimo". Todo en UNA transacción: dos personas a la vez no repiten ni saltan números, y un
 // cobro que ya tiene número conserva el suyo. Si falla, rechaza y no queda nada a medias.
@@ -2753,7 +2773,11 @@ DB.numerarFacturas = function(ids){
       var nros = {}, n = (ds[0].exists && typeof ds[0].data().ultimo === 'number') ? ds[0].data().ultimo : 0, nuevos = {}, cuantos = 0;
       ds.slice(1).forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); });
       Object.keys(nros).forEach(function(k){ if(nros[k] > n) n = nros[k]; });
-      (ids || []).forEach(function(id){ id = String(id || ''); if(!id || nros[id] > 0 || nuevos[id]) return; nuevos[id] = ++n; cuantos++; });
+      (ids || []).forEach(function(g){
+        var grupo = (Array.isArray(g) ? g : [g]).map(function(id){ return String(id || ''); }).filter(function(id){ return id && !(nros[id] > 0) && !nuevos[id]; });
+        if(!grupo.length) return;
+        n++; grupo.forEach(function(id){ nuevos[id] = n; }); cuantos++;
+      });
       if(!cuantos) return nros;
       var ahora = new Date().toISOString(), por = (S.currentUser && S.currentUser.nombre) || '';
       tx.set(cRef, { ultimo: n, actualizado: ahora, por: por }, { merge: true });

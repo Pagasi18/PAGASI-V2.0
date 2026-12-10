@@ -857,6 +857,18 @@ button.si span:not(.sic):not(.si-bx) {
 [data-theme="dark"]:root[data-empresa="18"] .sb { background: #101B33; }
 [data-theme="dark"]:root[data-empresa="18"] .topbar { background: rgba(16,27,51,.96); }
 
+:root[data-empresa="18"] #cnt:has(#qb-panel),
+:root[data-empresa="18"] #ov:has(#qb-numerar-btn) {
+  --bg: #F2F4FB;
+  --surf2: #F8F9FF;
+}
+[data-theme="dark"]:root[data-empresa="18"] #cnt:has(#qb-panel),
+[data-theme="dark"]:root[data-empresa="18"] #ov:has(#qb-numerar-btn) {
+  --bg: #0D0E1A;
+  --surf2: #1E2038;
+}
+:root[data-empresa="18"] #cnt:has(#qb-panel) { background: var(--bg); }
+
 /* El nombre de la compania debajo del logo: dos palabras que se leen sin buscar */
 .sb-empresa {
   font-family: var(--fd);

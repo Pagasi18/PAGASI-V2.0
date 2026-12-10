@@ -170,10 +170,10 @@ const f2=fc.find(r=>r[0]==='PAG-2');
 ok('...03: la fecha es la del cobro aunque tenga factura fiscal, con vencimiento a 15 días y Net 15', f2[2]==='20/10/2026' && f2[3]==='04/11/2026' && f2[4]==='Net 15');
 ok('...03: Service Date = vencimiento de la cuota que pagó (el abono de 30 es de la cuota 2)', f2[13]==='23/10/2026');
 const f1=ct.filter(r=>r[0]==='PAG-1');
-ok('04: la primera línea con todo: cliente, fecha dd/mm/aaaa, cuenta de depósito, Memo, moneda y Service Date', f1[0].join(';')==='PAG-1;JESUS GALARRAGA;08/10/2026;1103001 100% BANCO CTA. CTE Nº 68129;;CONTRATO Nº M-154;Income:CARTERA DE FINANCIAMIENTO;AMORTIZACION DE FINANCIAMIENTO;1;25.01;25.01;No VAT (0%);0;USD;08/10/2026');
-ok('...las siguientes con el N°, la cuenta de depósito (como la plantilla) y la línea', f1[1].join(';')==='PAG-1;;;1103001 100% BANCO CTA. CTE Nº 68129;;;Service ( 59 ):INTERESES DE FINANCIAMIENTO;INTERESES POR FINANCIAMIENTO;1;3.17;3.17;No VAT (0%);0;;' && f1[2].join(';')==='PAG-1;;;1103001 100% BANCO CTA. CTE Nº 68129;;;Service ( 60 ):INGRESOS POR PAGASI PROTEC;INGRESOS POR PAGASI PROTEC;1;21.4;21.4;No VAT (0%);0;;');
-ok('...el IVA ya no va como impuesto: es una línea más, "Service ( 60 ):16.0% S (16%)" · IVA DEBITO FISCAL, y el recibo suma lo mismo que el cobro', f1.length===4 && f1[3].join(';')==='PAG-1;;;1103001 100% BANCO CTA. CTE Nº 68129;;;Service ( 60 ):16.0% S (16%);IVA DEBITO FISCAL;1;3.42;3.42;No VAT (0%);0;;' && cerca(f1.reduce((a,r)=>a+r[10],0), 53) && f1.every(r=>r[11]==='No VAT (0%)' && r[12]===0));
-ok('...la cuenta de depósito sale del "Recibido en" del pago: Binance → 1105001, Efectivo → 1102001', ct.find(r=>r[0]==='PAG-5')[3]==='1105001 BINANCE' && ct.find(r=>r[0]==='PAG-10')[3]==='1102001 CAJA EN MONEDA EXTRANJERA USD');
+ok('04: la primera línea con todo: cliente, fecha dd/mm/aaaa, cuenta de depósito, Memo, moneda y Service Date', f1[0].join(';')==='PAG-1;JESUS GALARRAGA;08/10/2026;1102001 100% BANCO CTA. CTE Nº 68129;;CONTRATO Nº M-154;Income:CARTERA DE FINANCIAMIENTO;AMORTIZACION DE FINANCIAMIENTO;1;25.01;25.01;No VAT (0%);0;USD;08/10/2026');
+ok('...las siguientes con el N°, la cuenta de depósito (como la plantilla) y la línea', f1[1].join(';')==='PAG-1;;;1102001 100% BANCO CTA. CTE Nº 68129;;;Service ( 59 ):INTERESES DE FINANCIAMIENTO;INTERESES POR FINANCIAMIENTO;1;3.17;3.17;No VAT (0%);0;;' && f1[2].join(';')==='PAG-1;;;1102001 100% BANCO CTA. CTE Nº 68129;;;Service ( 60 ):INGRESOS POR PAGASI PROTEC;INGRESOS POR PAGASI PROTEC;1;21.4;21.4;No VAT (0%);0;;');
+ok('...el IVA ya no va como impuesto: es una línea más, "Service ( 60 ):16.0% S (16%)" · IVA DEBITO FISCAL, y el recibo suma lo mismo que el cobro', f1.length===4 && f1[3].join(';')==='PAG-1;;;1102001 100% BANCO CTA. CTE Nº 68129;;;Service ( 60 ):16.0% S (16%);IVA DEBITO FISCAL;1;3.42;3.42;No VAT (0%);0;;' && cerca(f1.reduce((a,r)=>a+r[10],0), 53) && f1.every(r=>r[11]==='No VAT (0%)' && r[12]===0));
+ok('...la cuenta de depósito sale del "Recibido en" del pago (cuentas validadas el 2-dic): Binance → 1104001, Efectivo → 1101001 Caja principal', ct.find(r=>r[0]==='PAG-5')[3]==='1104001 BINANCE' && ct.find(r=>r[0]==='PAG-10')[3]==='1101001 CAJA PRINCIPAL (OFICINA ADMINISTRATIVA)');
 ok('...un "Recibido en" que QuickBooks no conoce sale con su nombre y el control lo avisa', ct.find(r=>r[0]==='PAG-6')[3]==='ZELLE PAGASI' && D.controles.contado.some(c=>/Cuenta de depósito/.test(c.concepto) && c.estado==='REVISAR: 1 sin cuenta'));
 const f10=ct.filter(r=>r[0]==='PAG-10');
 ok('...dos cuotas completas en un solo pago: un solo recibo que suma lo cobrado, con el primer vencimiento', cerca(f10.reduce((a,r)=>a+r[10]+r[12],0), 106) && f10[0][14]==='10/10/2026' && D.controles.contado.some(c=>/varias cuotas/.test(c.concepto) && c.estado==='1'));
@@ -535,6 +535,35 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
   ok('imprenta 18: el lector puede consultar el estado local y los controles de conexión son de administración',
     lector.includes('Consultar estado') && !lector.includes('Probar conexión') && !lector.includes('PDF oficial'));
   ok('ensayo 18: deja intactos los datos y la función de QuickBooks', JSON.stringify(datos) === antes && vista.qbFacturas === quickbooks);
+}
+
+{
+  const datos=Object.assign({}, DD, { st:Object.assign({}, DD.st, { vista:'facturas' }) });
+  const antes=JSON.stringify(datos), vista=G._qbVer(datos, 'facturas'), tabla=G._qbTablaHtml(datos, 'facturas', vista);
+  const html=G._qbCuerpoHtml(datos), inicio=html.indexOf('<details id="qb-detalle-facturas">');
+  const fin=html.indexOf('</details>', inicio);
+  ok('03: la tabla de facturas empieza plegada con un resumen accesible y el número de facturas', inicio>=0 && html.includes('Ver / ocultar tabla de facturas ('+vista.docs+')</summary>'));
+  ok('03: el desplegable contiene la tabla completa, sin recortar filas ni totales', html.slice(inicio, fin).includes(tabla));
+  ok('03: los controles quedan fuera del desplegable, después de la tabla', fin>=0 && html.indexOf('>CONTROLES</div>', fin)>fin);
+  ok('plegar la tabla no modifica los datos ni las filas de exportación', JSON.stringify(datos)===antes);
+  const compras=G._qbCuerpoHtml(Object.assign({}, D, { st:Object.assign({}, D.st, { vista:'compras' }) }));
+  ok('las demás tablas no cambian: el 06 no recibe el desplegable de facturas', !compras.includes('qb-detalle-facturas'));
+}
+
+{
+  const vista = entorno();
+  vista._marcaEmpresa = () => ({marca:'18'});
+  const credito = {...M154, id:'CRED-700'};
+  const pago = (id, fecha, monto) => ({id, cred:credito.id, fecha, monto, estado:'confirmado', metodo:'Binance'});
+  const base = {creds:[credito], clientes:[], facturas:[], pagos:[pago('P1','2026-10-31',20), pago('P2','2026-11-03',33)], periodo:'2026-11', corte:'2026-11-30', nros:{P1:42,P2:42}};
+  const salida = vista.qbDatos(base);
+  ok('PAGASI 18 usa el 03 por cuota, conserva los abonos y lleva el capital al 07', vista.qbCorrelativoActivo() && salida.facturas.porCuota && salida.facturas.docs.length===1 && salida.facturas.contado.length===0 && salida.facturas.docs[0].pagoIds.join() === 'P1,P2' && vista._qbOrden().includes('facturas') && !vista._qbOrden().includes('contado') && !vista._qbFilasFactura(salida.facturas.docs[0]).some(r=>String(r[5]).includes('CARTERA')));
+  const anterior = {tipo:'facturas', periodo:'2026-11', en:'2026-12-01T00:00:00Z'};
+  const fiscal = {...anterior, revisionPrecierre:1};
+  const d = {st:{periodo:'2026-11'}, descargas:{porClave:{'facturas|2026-11':fiscal}, porArchivo:{facturas:fiscal}, historial:[fiscal,anterior]}};
+  ok('el Excel fiscal en bolívares conserva su anotación sin marcar descargado el 03 en USD', vista._qbUltimaDescarga(d,'facturas') === anterior && vista._qbUltimaDelArchivo(d,'facturas') === anterior);
+  vista._qbPonerDescarga(d.descargas,'facturas|2026-11',{...fiscal, revisionPrecierre:2});
+  ok('una descarga fiscal posterior tampoco sustituye el corte del exportador', vista._qbUltimaDescarga(d,'facturas') === anterior && d.descargas.historial[0].revisionPrecierre === 2);
 }
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas');

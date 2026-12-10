@@ -142,8 +142,8 @@ var CV18UI = (function(){
       },i*500); });
       var reg = {tipo:'facturas',formato:'excel',en:new Date().toISOString(),por:(S.currentUser || {}).nombre || '',
         periodo:p,corte:'',cantidad:d.documentos.length,hasta:d.documentos[d.documentos.length-1].numero,modo:'todo',busqueda:'',revisionPrecierre:c.registro.cabecera.revision};
-      if(_qbDescargas) _qbPonerDescarga(_qbDescargas,'facturas|' + p,reg);
-      await DB.anotarDescargaQuickbooks('facturas|' + p,reg);
+      if(_qbDescargas) _qbPonerDescarga(_qbDescargas,'',reg);
+      await DB.anotarDescargaQuickbooks('',reg);
       if(partes.length > 1) toast('Descarga en ' + partes.length + ' archivos: cada factura permanece completa.','success');
       return;
     }

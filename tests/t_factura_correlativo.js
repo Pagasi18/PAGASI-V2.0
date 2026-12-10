@@ -39,25 +39,26 @@ const pagos=[
 ];
 const ctx=(G,extra)=>Object.assign({ creds:[cred], pagos, clientes:[{ nombre:cred.cli, cedula:'V-1' }], facturas:[], egresos:[], motos:[], concesionarios:[], periodo:'2026-10', corte:'2026-09-30' }, extra||{});
 
-// ── Sin activar (PAGASI 18, o cualquiera que no sea la 26): todo como antes ──
+// PAGASI 18 y 26 comparten el flujo de QuickBooks.
 const G18=entorno('18');
-ok('PAGASI 18 no usa el correlativo', G18.qbCorrelativoActivo()===false && entorno().qbCorrelativoActivo()===false);
+ok('PAGASI 18 usa correlativo; las bases no reconocidas conservan el modo anterior', G18.qbCorrelativoActivo()===true && entorno().qbCorrelativoActivo()===false);
 const D18=G18.qbDatos(ctx(G18));
-ok('…y sus archivos siguen con el número del cobro', D18.facturas.docs.concat(D18.facturas.contado).every(d=>/^PAG-/.test(d.numero)));
+ok('PAGASI 18 emite una factura de QuickBooks por cuota completada', D18.facturas.porCuota && D18.facturas.contado.length===0);
 
 // ── PAGASI 26 ──
 const G=entorno('26');
 ok('PAGASI 26 sí', G.qbCorrelativoActivo()===true);
 ok('10 dígitos con ceros a la izquierda', G._qbNroTxt(1)==='0000000001' && G._qbNroTxt(510)==='0000000510' && G._qbNroTxt(0)==='' && G._qbNroTxt(undefined)==='');
 let plan=G.qbNumerarPlan({ creds:[cred], pagos, nros:{} });
-ok('se numeran solo los cobros que salen en el 03 o el 04: ni la inicial, ni el eliminado, ni el pendiente, ni el huérfano', plan.length===4 && plan.every(x=>!/INI|ELIM|PEND|HUERF/.test(x.id)));
+ok('se numeran solo los cobros que salen en el 03 o el 04: ni la inicial, ni el eliminado, ni el pendiente, ni el huérfano; y el abono de 40 no lleva factura propia: va con el cobro del mismo día (3-dic-2026)', plan.length===3 && plan.every(x=>!/INI|ELIM|PEND|HUERF/.test(x.id)));
 ok('el del ejemplo del contador (29-sep) es la 0000000001', plan[0].id==='PAG-1790710635282' && plan[0].nro===1);
-ok('por fecha y, el mismo día, por orden de registro; una sola serie para abonos (03) y contado (04)', plan.map(x=>x.id).join()==='PAG-1790710635282,PAG-1790956612583,PAG-1790975177960,PAG-1791208925563' && plan.map(x=>x.nro).join()==='1,2,3,4');
-const nros={}; plan.forEach(x=>{ nros[x.id]=x.nro; });
+ok('por fecha y, el mismo día, por orden de registro; una sola serie para abonos (03) y contado (04)', plan.map(x=>x.id).join()==='PAG-1790710635282,PAG-1790975177960,PAG-1791208925563' && plan.map(x=>x.nro).join()==='1,2,3' && plan[1].ids.join()==='PAG-1790956612583,PAG-1790975177960' && plan[1].monto===115);
+const nros={}; plan.forEach(x=>{ x.ids.forEach(id=>{ nros[id]=x.nro; }); });
 const D=G.qbDatos(ctx(G,{ nros }));
 const todos=D.facturas.docs.concat(D.facturas.contado);
+ok('18 y 26 generan exactamente las mismas filas con los mismos datos y números', JSON.stringify(G18.qbDatos(ctx(G18,{ nros })).filas)===JSON.stringify(D.filas));
 ok('los archivos salen con el correlativo de 10 dígitos en la primera columna', D.filas.facturas.concat(D.filas.contado).every(r=>/^\d{10}$/.test(r[0])) && todos.every(d=>!d.sinNumero));
-ok('el 03 y el 04 comparten la serie: no se repite ningún número entre los dos', new Set(todos.map(d=>d.numero)).size===todos.length && D.facturas.docs.length>=1 && D.facturas.contado.length>=1);
+ok('todas las facturas van en el 03, en orden de número, y el 04 queda vacío (el contador, 3-dic-2026)', new Set(todos.map(d=>d.numero)).size===todos.length && D.facturas.docs.length===2 && D.facturas.contado.length===0 && D.facturas.docs.map(d=>Number(d.numero)).join()==='2,3' && G._qbOrden().indexOf('contado')<0);
 ok('el documento conserva el id del cobro por dentro', todos.every(d=>/^PAG-/.test(String(d.pagoId))));
 const Dsin=G.qbDatos(ctx(G,{ nros:{} }));
 ok('un cobro sin número se marca (y sale con el del cobro mientras tanto)', Dsin.facturas.docs.concat(Dsin.facturas.contado).every(d=>d.sinNumero && /^PAG-/.test(d.numero)));
@@ -65,7 +66,7 @@ ok('un cobro sin número se marca (y sale con el del cobro mientras tanto)', Dsi
 // Lo que viene después: el atrasado toma el siguiente libre; el eliminado deja su hueco
 const despues=pagos.map(p=>p.id==='PAG-1790956612583' ? Object.assign({}, p, { eliminado:true }) : p).concat([P('PAG-1795000000000','2026-09-30',75), P('PAG-1795000000001','2026-11-16',75)]);
 plan=G.qbNumerarPlan({ creds:[cred], pagos:despues, nros });
-ok('un cobro anotado después con fecha atrasada toma el siguiente número libre (5), no se mete en medio', plan.length===2 && plan[0].id==='PAG-1795000000000' && plan[0].nro===5 && plan[1].nro===6);
+ok('un cobro anotado después con fecha atrasada toma el siguiente número libre (4), no se mete en medio', plan.length===2 && plan[0].id==='PAG-1795000000000' && plan[0].nro===4 && plan[1].nro===5);
 ok('el número de un cobro eliminado no se reutiliza: queda como hueco', !plan.some(x=>x.nro===2));
 ok('lo ya numerado no vuelve a salir en la lista', G.qbSinNumerar({ creds:[cred], pagos, nros }).length===0);
 
@@ -104,6 +105,10 @@ function base(){
   ok('el 03 y el 04 no se bajan para QuickBooks con cobros sin número (el PDF para leer sí)', /if\(formato !== 'pdf' && \(tipo === 'facturas' \|\| tipo === 'contado'\) && qbCorrelativoActivo\(\)\)/.test(qb));
   ok('numerar es de administrador y muestra la lista antes de guardar', /function qbNumerarAbrir\(\)\{\s*if\(!\(typeof isAdminUser === 'function' && isAdminUser\(\)\)\)/.test(qb) && /function qbNumerarGuardar\(\)\{\s*if\(!\(typeof isAdminUser === 'function' && isAdminUser\(\)\)/.test(qb));
   ok('el Recibo de Caja no cambia: sigue con su propia numeración', /function _facSiguienteNumeroFactura\(\)/.test(src('logic/facturacion.js')) && !/nros|NroTxt/.test(src('logic/facturacion.js')));
+  const grupo = await B.H.DB.numerarFacturas([['PAG-E', 'PAG-F'], 'PAG-G']);
+  ok('los abonos de una cuota comparten un número y la siguiente cuota recibe otro', grupo['PAG-E']===5 && grupo['PAG-F']===5 && grupo['PAG-G']===6);
+  const qb2=src('logic/quickbooks.js');
+  ok('un cobro que es solo capital no recibe número ni cuenta como "sin número"', /&& \(!fact \|\| fact\[String\(p\.id\)\]\)/.test(qb2) && /sinNumero: !nro && !sinFactura/.test(qb2));
   console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas');
   if(fail) process.exitCode=1;
 })();
