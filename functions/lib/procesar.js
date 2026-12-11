@@ -130,25 +130,33 @@ async function contexto(deps, empresa, clienteId, hoy) {
   return { cliente, creditos: estados, credActivo: vivos[0] || null, comprobantesPendientes: comp };
 }
 
-// Dos numeros de WhatsApp (Adam, 1-nov-2026): el 0414-2719914 es de ventas y responde Paola; el de cobranza, Patricia.
-// Cada conversacion contesta por el numero al que escribio el cliente.
-const NUMERO_VENTAS = '4142719914', NUMERO_VENTAS_ID = '1415108271676379';
-// El area por WhatsApp: ventas si escribio al numero de ventas (config/asistente.numeros) o si no
-// es cliente; cobranza si es cliente. Una sola conversacion por telefono: el area es la del ultimo mensaje.
-function areaDe(deps, m, clienteId) {
-  const d = v => String(v || '').replace(/\D/g, '').replace(/^(58|0)/, '');   // 0412-555… y 58412555… son el mismo número
-  const nums = (deps.cfg && deps.cfg.numeros) || {};
-  const neg = d(m.telefonoNegocio);
-  if (neg && (neg === NUMERO_VENTAS || (d(nums.ventas) && neg === d(nums.ventas)))) return 'ventas';
-  // El WhatsApp es solo de cobranza (Adam, 21-oct-2026): quien no es cliente tambien lo atiende Patricia
-  return 'cobranza';
+// Las dos líneas de Ventas van a la misma bandeja. El ID de Meta prevalece sobre el formato visible.
+const NUMERO_VENTAS_ID = '1415108271676379';
+const NUMERO_VENTAS_WEB_ID = '1008287572377548';
+const LINEAS_VENTAS = Object.freeze({
+  [NUMERO_VENTAS_ID]: '4142719914',
+  [NUMERO_VENTAS_WEB_ID]: '4242177798'
+});
+function lineaVentas(deps, m) {
+  const id = String(m.numeroId || '').trim();
+  if (Object.hasOwn(LINEAS_VENTAS, id)) return id;
+  if (id && id === deps.numeroCobranzaId) return '';
+  const nacional = v => String(v || '').replace(/\D/g, '').replace(/^(?:58|0)/, '');
+  const visible = nacional(m.telefonoNegocio);
+  if (!visible) return '';
+  const linea = Object.keys(LINEAS_VENTAS).find(k => LINEAS_VENTAS[k] === visible);
+  if (linea) return linea;
+  return visible === nacional(deps.cfg?.numeros?.ventas) ? NUMERO_VENTAS_ID : '';
 }
-// El canal decide por donde se manda y a quien
+function areaDe(deps, m) { return lineaVentas(deps, m) ? 'ventas' : 'cobranza'; }
+
 function canalDe(conv) { return (conv && conv.canal) || 'whatsapp'; }
 function emisor(deps, canal, conv) {
   if (canal === 'instagram') return deps.metaIG;
-  const id = (conv && conv.numeroId) || (conv && conv.area === 'ventas' ? NUMERO_VENTAS_ID : '');
-  return (id && deps.metaPara && deps.metaPara(id)) || deps.meta;
+  if (conv?.area === 'ventas' && deps.metaPara) {
+    return deps.metaPara(lineaVentas(deps, conv) || NUMERO_VENTAS_ID);
+  }
+  return deps.meta;
 }
 function destino(conv) { return canalDe(conv) === 'instagram' ? conv.igsid : conv.telE164; }
 
@@ -164,20 +172,26 @@ async function procesarMensaje(deps, m) {
   const u = await ubicar(deps, tel);
   const db = deps.bases[u.empresa];
   // Cada numero con su propia conversacion: Paola y Patricia no leen lo que hablo la otra (Adam, 1-nov-2026)
-  const porVentas = areaDe(deps, m, '') === 'ventas';
-  const convRef = db.collection('conversaciones').doc((porVentas ? 'wav:' : 'wa:') + tel);
+  const numeroVentasId = lineaVentas(deps, m);
+  const area = numeroVentasId ? 'ventas' : 'cobranza';
+  const convId = (area === 'ventas' ? 'wav:' : 'wa:') + tel;
+  const convRef = db.collection('conversaciones').doc(convId);
   const msgRef = convRef.collection('mensajes').doc(m.metaId);
   const entrante = { metaId: m.metaId, direccion: 'entrante', autor: 'cliente', tipo: m.tipo, texto: m.texto || '', medio: m.medio ? Object.assign({ id: m.medio.id, mime: m.medio.mime }, limpio({ nombre: m.medio.nombre, voz: m.medio.voz })) : null, estado: 'recibido', hora: m.hora || ahora };
+  const numeroId = numeroVentasId || m.numeroId;
+  if (numeroId) entrante.numeroId = numeroId;
+  if (numeroVentasId === NUMERO_VENTAS_WEB_ID) {
+    const anterior = await db.collection('conversaciones').doc('wa:' + tel).collection('mensajes').doc(m.metaId).get();
+    if (anterior.exists) return { saltado: 'repetido', empresa: u.empresa };
+  }
   try { await msgRef.create(entrante); } catch (e) { return { saltado: 'repetido', empresa: u.empresa }; }
 
   const convSnap = await convRef.get();
-  const conv = convSnap.exists ? convSnap.data() : null;
+  const conv = convSnap.exists && convSnap.data().canal !== 'whatsapp_archivado' ? convSnap.data() : null;
   const ctx = await contexto(deps, u.empresa, u.clienteId, hoy);
-  // Un cliente del sistema SIN creditos (un lead que Paola anoto, o uno creado a mano) se atiende como ventas
-  const area = areaDe(deps, m, (ctx.creditos && ctx.creditos.length) ? u.clienteId : '');
   const base = { canal: 'whatsapp', area, telE164: tel, nombre: (conv && conv.nombre) || m.nombre || (ctx.cliente && ctx.cliente.nombre) || tel, clienteId: u.clienteId || (conv && conv.clienteId) || '', clienteNombre: (ctx.cliente && ctx.cliente.nombre) || (conv && conv.clienteNombre) || '',
     cred: ctx.credActivo ? ctx.credActivo.id : ((conv && conv.cred) || ''), modo: (conv && conv.modo) || 'bot', noLeidos: ((conv && conv.noLeidos) || 0) + 1, ultimoMensaje: textoLista(m), ultimoMensajeHora: entrante.hora, ultimoEntranteHora: entrante.hora, ultimoEntranteId: m.metaId, ultimoAutor: 'cliente', actualizado: ahora, empresa: u.empresa };
-  if (m.numeroId) base.numeroId = m.numeroId;
+  if (numeroId) base.numeroId = numeroId;
   if (!conv) base.creado = ahora;
   await convRef.set(base, { merge: true });
   deps.log('entrante', { canal: 'whatsapp', area, empresa: u.empresa, tipo: m.tipo, cliente: !!u.clienteId });
@@ -194,7 +208,7 @@ async function procesarMensaje(deps, m) {
   if (area === 'ventas') {
     if (base.modo === 'humano') return { empresa: u.empresa, area, callado: true };
     if (!responde(deps, 'whatsappVentas')) return { empresa: u.empresa, area, callado: true, apagada: true };
-    return await responderVentas(deps, { db, convRef, conv, base, canal: 'whatsapp', hoy, ahora, nombrePerfil: m.nombre, usuario: '', telefono: tel.replace('+', ''), leadId: 'wa:' + tel, convId: (porVentas ? 'wav:' : 'wa:') + tel, empresa: u.empresa, entranteId: m.metaId });
+    return await responderVentas(deps, { db, convRef, conv, base, canal: 'whatsapp', hoy, ahora, nombrePerfil: m.nombre, usuario: '', telefono: tel.replace('+', ''), leadId: 'wa:' + tel, convId, empresa: u.empresa, entranteId: m.metaId });
   }
 
   // Una imagen o un documento: posible comprobante. Se guarda y se le pasa al equipo.
@@ -593,13 +607,19 @@ async function procesarEstado(deps, s) {
   const ids = ig ? ['ig:' + String(s.para || '')] : ['wa:' + telDe(s.para), 'wav:' + telDe(s.para)];
   for (const emp of ig ? ['26'] : EMPRESAS) {
     const db = deps.bases[emp]; if (!db) continue;
-    let ref = null, d = null;
-    for (const convId of ids) { ref = db.collection('conversaciones').doc(convId).collection('mensajes').doc(s.metaId); d = await ref.get(); if (d.exists) break; }
-    if (!d.exists) continue;
-    const orden = { enviado: 1, entregado: 2, leido: 3, fallo: 4 };
-    if ((orden[d.data().estado] || 0) > (orden[s.estado] || 0) && s.estado !== 'fallo') return { empresa: emp, ignorado: true };
-    await ref.set({ estado: s.estado, error: s.error || '' }, { merge: true });
-    return { empresa: emp, actualizado: true };
+    for (const convId of ids) {
+      const ref = db.collection('conversaciones').doc(convId).collection('mensajes').doc(s.metaId);
+      const d = await ref.get();
+      if (!d.exists) continue;
+      const orden = { enviado: 1, entregado: 2, leido: 3, fallo: 4 };
+      if ((orden[d.data().estado] || 0) > (orden[s.estado] || 0) && s.estado !== 'fallo') return { empresa: emp, ignorado: true };
+      try {
+        await ref.update({ estado: s.estado, error: s.error || '' });
+        return { empresa: emp, actualizado: true };
+      } catch (e) {
+        if (e.code !== 5 && e.code !== 'not-found') throw e;
+      }
+    }
   }
   return { ignorado: true };
 }
@@ -896,4 +916,4 @@ async function cambiarVendedor(deps, { empresa, convId, vendedor, quien }) {
   return { vendedor: v };
 }
 
-module.exports = { palabraClave, motoDeTexto, textoComentaMoto, COMENTA_PUBLICO, mayus, textoLista, seguimientoVentas, textoSeguimiento, SEGUIMIENTO_TEXTO, procesarAviso, procesarMensaje, procesarInstagram, procesarComentario, procesarEstado, enviarEquipo, medioDeMensaje, extDe, ADJ_OK, puedeConv, cambiarVendedor, accionConversacion, ETAPAS, repartir, puedeCanal, sinPeligro, ubicar, telClave, contexto, areaDe, clienteDesdeLead, frenado, FRENO, llegoOtro, ultimosMensajes, yaHablaron, repite, recortarEnlaces, CORTESIA, ACK_COMPROBANTE, telDe };
+module.exports = { palabraClave, motoDeTexto, textoComentaMoto, COMENTA_PUBLICO, mayus, textoLista, seguimientoVentas, textoSeguimiento, SEGUIMIENTO_TEXTO, procesarAviso, procesarMensaje, procesarInstagram, procesarComentario, procesarEstado, enviarEquipo, medioDeMensaje, extDe, ADJ_OK, puedeConv, cambiarVendedor, accionConversacion, ETAPAS, repartir, puedeCanal, sinPeligro, ubicar, telClave, contexto, areaDe, clienteDesdeLead, frenado, FRENO, llegoOtro, ultimosMensajes, yaHablaron, repite, recortarEnlaces, CORTESIA, ACK_COMPROBANTE, telDe, lineaVentas, NUMERO_VENTAS_ID, NUMERO_VENTAS_WEB_ID, LINEAS_VENTAS };

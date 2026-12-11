@@ -201,16 +201,50 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   const cV = As.db26._store.get('conversaciones/wav:+584149990000') || As.db18._store.get('conversaciones/wav:+584149990000');
   ok('...la conversación queda en ventas con su número', cV && cV.area === 'ventas' && cV.numeroId === '1415108271676379');
   ok('...y la respuesta sale por el número de ventas, no por el de cobranza', porVentas.length === 1 && As.enviados.length === 0 && leidosVentas[0] === 'wamid.ventas');
+  const web = armar(), enviadosWeb = [];
+  web.deps.numeroCobranzaId = '1424568607402146';
+  web.deps.metaPara = id => ({ ...web.deps.meta, enviarTexto: async (a, t) => {
+    enviadosWeb.push({ id, a, t }); return 'wamid.web' + enviadosWeb.length;
+  } });
+  const webId = '1008287572377548';
+  const telWeb = '584141234567';
+  const avisoWeb = meta.parsearWebhook({ object: 'whatsapp_business_account', entry: [{ changes: [{
+    field: 'messages', value: { metadata: { phone_number_id: webId }, messages: [{
+      id: 'wamid.webIn', from: telWeb, type: 'text', text: { body: 'Busco una moto' }
+    }] }
+  }] }] });
+  const resultadoWeb = await procesar.procesarAviso(web.deps, avisoWeb);
+  const hiloWeb = web.db26._store.get('conversaciones/wav:+' + telWeb);
+  ok('el WhatsApp del formulario entra a Ventas por ID y la respuesta sale por esa misma línea',
+    resultadoWeb.mensajes[0].area === 'ventas' && hiloWeb?.numeroId === webId && enviadosWeb[0]?.id === webId
+    && web.db26._store.get('conversaciones/wav:+' + telWeb + '/mensajes/wamid.webIn')?.numeroId === webId
+    && !web.db26._store.has('conversaciones/wa:+' + telWeb));
+  ok('también se reconoce el WhatsApp del formulario por el número visible', procesar.areaDe(web.deps, { telefonoNegocio: '+58 424 2177798' }) === 'ventas');
+  await procesar.enviarEquipo(web.deps, { empresa: '26', convId: 'wav:+' + telWeb, texto: 'Prueba del equipo', por: 'Equipo' });
+  ok('la respuesta del equipo conserva la línea por la que entró la consulta', enviadosWeb[1]?.id === webId);
+
+  await web.db26.collection('conversaciones').doc('wa:+' + telWeb).collection('mensajes').doc('wamid.webReintento').set({ direccion: 'entrante' });
+  const reintentoWeb = await procesar.procesarMensaje(web.deps, { ...avisoWeb.mensajes[0], metaId: 'wamid.webReintento' });
+  ok('un webhook anterior al cambio no vuelve a responder durante la migración', reintentoWeb.saltado === 'repetido'
+    && enviadosWeb.length === 2 && !web.db26._store.has('conversaciones/wav:+' + telWeb + '/mensajes/wamid.webReintento'));
   // El mismo cliente escribe a los dos números: cada asistente lee solo su propia conversación
   const Ad2 = armar(); Ad2.deps.metaPara = () => Ad2.deps.meta;
-  await procesar.procesarMensaje(Ad2.deps, Object.assign(msgTexto('584141234567', 'quiero una RK 200', 'wamid.mV'), { telefonoNegocio: '584142719914', numeroId: '1415108271676379' }));
-  await procesar.procesarMensaje(Ad2.deps, Object.assign(msgTexto('584141234567', 'cuánto debo', 'wamid.mC'), { telefonoNegocio: '584146401617', numeroId: '1424568607402146' }));
+  Ad2.deps.numeroCobranzaId = '1424568607402146';
+  await procesar.procesarMensaje(Ad2.deps, Object.assign(msgTexto('584141234567', 'quiero una RK 200', 'wamid.mV'), { numeroId: '1415108271676379' }));
+  await procesar.procesarMensaje(Ad2.deps, Object.assign(msgTexto('584141234567', 'cuánto debo', 'wamid.mC'), { telefonoNegocio: '584142719914', numeroId: '1424568607402146' }));
   ok('dos números, dos conversaciones separadas', Ad2.db26._store.has('conversaciones/wav:+584141234567/mensajes/wamid.mV') && Ad2.db26._store.has('conversaciones/wa:+584141234567/mensajes/wamid.mC') && !Ad2.db26._store.has('conversaciones/wa:+584141234567/mensajes/wamid.mV'));
   ok('Patricia no ve lo que se habló con Paola', !/RK 200/.test(JSON.stringify(Ad2.cerebroFalso.ultimo)));
   const Ac2 = armar(); const porV2 = [];
   Ac2.deps.metaPara = id => id === '1415108271676379' ? Object.assign({}, Ac2.deps.meta, { enviarTexto: async (a, t) => { porV2.push({ a, t }); return 'x'; } }) : Ac2.deps.meta;
   await procesar.procesarMensaje(Ac2.deps, Object.assign(msgTexto('584141234567', 'cuánto debo', 'wamid.cob'), { telefonoNegocio: '584146401617', numeroId: '1424568607402146' }));
   ok('lo que llega al número nuevo lo atiende Patricia, por el número de cobranza', porV2.length === 0 && Ac2.enviados.length === 1 && Ac2.db26._store.get('conversaciones/wa:+584141234567').area === 'cobranza');
+  const hiloCobranza = 'wa:+584141234567', hiloVentas = 'wav:+584149990000';
+  await Ac2.db26.collection('conversaciones').doc(hiloCobranza).set({ numeroId: '1415108271676379' }, { merge: true });
+  await As.db26.collection('conversaciones').doc(hiloVentas).set({ numeroId: '1424568607402146' }, { merge: true });
+  await procesar.enviarEquipo(Ac2.deps, { empresa: '26', convId: hiloCobranza, texto: 'Mensaje de cobranza', por: 'Equipo' });
+  await procesar.enviarEquipo(As.deps, { empresa: '26', convId: hiloVentas, texto: 'Mensaje de ventas', por: 'Equipo' });
+  ok('el equipo responde desde la línea del área aunque el chat haya guardado otro id', porV2.length === 0
+    && Ac2.enviados.at(-1).t === 'Mensaje de cobranza' && As.enviados.length === 0 && porVentas.at(-1).t === 'Mensaje de ventas');
   // El robot lee el recibo y lo deja recibido, sin confirmar (Adam, 1-nov-2026)
   const imgC = id => ({ metaId: id, de: '584141234567', nombre: 'María', tipo: 'imagen', texto: '', medio: { id: 'media-' + id, mime: 'image/jpeg' }, hora: AHORA });
   const Ar = armar(); Ar.cerebroFalso.leerComprobante = async () => ({ esComprobante: true, monto: 25, moneda: 'USD', fecha: '2026-10-30', referencia: '123456', banco: '100% Banco' });

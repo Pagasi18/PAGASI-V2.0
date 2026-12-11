@@ -55,6 +55,7 @@ async function cfgAsistente() {
   const c = d.exists ? d.data() : {}, tasa = t && t.exists ? t.data() : {};
   return { tasaEuro: parseFloat(tasa.tasaEuro) || 0, fechaEuro: String(tasa.fechaEuro || tasa.fechaActualizacion || '').slice(0, 10), instrucciones: c.instrucciones || '', instruccionesVentas: c.instruccionesVentas || '', datosPago: c.datosPago || '', datosPago26: c.datosPago26 || '', recordatoriosLista: Array.isArray(c.recordatoriosLista) ? c.recordatoriosLista : undefined, plantillas: c.plantillas || {}, empresaNombre: { '18': 'PAGASI 18', '26': 'PAGASI 26' }, conectado: !!c.conectado, recordatorios: c.recordatorios !== false,
     recordatoriosEmpresas: c.recordatoriosEmpresas === undefined ? ['26'] : c.recordatoriosEmpresas,
+    numeros: c.numeros || {},
     // Redes sociales (22-oct-2026): donde contesta cada asistente (apagada, el mensaje llega y lo
     // atiende el equipo) y la calidad de OpenAI de cada una. Sin escoger, todo encendido y "normal".
     responde: Object.assign({ whatsappCobranza: true, whatsappVentas: true, instagram: true, comentariosIg: true, messenger: true, comentariosFb: true }, c.responde || {}),
@@ -103,10 +104,12 @@ function storageDe(empresa) {
 }
 function configurado(v) { return !!v && v !== 'pendiente'; }
 function armarDeps(cfg) {
-  const m = meta.cliente({ accessToken: sec(TOKEN), phoneNumberId: sec(PHONE_ID) });
-  // Ventas contesta por su propio numero (1-nov-2026). Solo se aceptan los dos numeros de Pagasi
-  const mVentas = meta.cliente({ accessToken: sec(TOKEN), phoneNumberId: '1415108271676379' });
-  const metaPara = id => (id === '1415108271676379' ? mVentas : m);
+  const numeroCobranzaId = sec(PHONE_ID);
+  const m = meta.cliente({ accessToken: sec(TOKEN), phoneNumberId: numeroCobranzaId });
+  // Las respuestas de ventas salen desde la línea que recibió el mensaje.
+  const emisoresVentas = new Map(Object.keys(procesar.LINEAS_VENTAS)
+    .map(id => [id, meta.cliente({ accessToken: sec(TOKEN), phoneNumberId: id })]));
+  const metaPara = id => emisoresVentas.get(id) || m;
   const ig = configurado(sec(IG_TOKEN)) && configurado(sec(IG_CUENTA)) ? meta.clienteInstagram({ accessToken: sec(IG_TOKEN), accountId: sec(IG_CUENTA) }) : null;
   // Bajar una foto por su enlace (las de Instagram) para guardarla en Storage antes de que venza
   // tope (bytes): si pesa más no se baja (23-nov-2026: también audios, videos y archivos)
@@ -117,7 +120,7 @@ function armarDeps(cfg) {
     const bytes = Buffer.from(await r.arrayBuffer()); if (tope && bytes.length > tope) throw grande();
     return { bytes, mime: String(r.headers.get('content-type') || '').split(';')[0] };
   };
-  return { bases, storage: storageDe, bajarUrl, meta: m, metaPara, metaIG: ig, instagramId: configurado(sec(IG_CUENTA)) ? sec(IG_CUENTA) : '', ventas: catalogoVentas, cfg, ahora: () => new Date().toISOString(), hoy: hoyCaracas, log: (q, d) => logger.info(q, d || {}),
+  return { bases, storage: storageDe, bajarUrl, meta: m, metaPara, numeroCobranzaId, metaIG: ig, instagramId: configurado(sec(IG_CUENTA)) ? sec(IG_CUENTA) : '', ventas: catalogoVentas, cfg, ahora: () => new Date().toISOString(), hoy: hoyCaracas, log: (q, d) => logger.info(q, d || {}),
     cerebro: { leerComprobante: async ({ bytes, mime }) => { const r = await cerebro.leerComprobante({ apiKey: sec(OPENAI), bytes, mime }); anotarGasto('cobranza', r && r.gasto); return r; }, pensar: async ({ sistema, mensajes, calidad, area }) => { const r = await cerebro.pensar({ apiKey: sec(OPENAI), sistema, mensajes, calidad }); anotarGasto(area || 'ventas', r && r.gasto); return r; } } };
 }
 // Lo que gasta cada asistente por día, en config/asistenteUso de la 26 (23-oct-2026, Adam: "ya nos
