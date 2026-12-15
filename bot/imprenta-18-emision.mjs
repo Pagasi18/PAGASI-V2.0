@@ -98,10 +98,33 @@ function siguienteFiscal(ultimo, rangos, inicial) {
   const siguiente = codigo === '200' && Number.isSafeInteger(n) && n > 0 ? n + 1 : noEmitidas ? Number(inicial) : 0;
   if ((ultimo.http && ultimo.http !== 200) || (noEmitidas && siguiente !== PRIMERA) ||
       !Number.isSafeInteger(siguiente) || siguiente < PRIMERA || siguiente > 9999999999 ||
-      !rangosActivos(rangos).some(r => Number(r.desde) <= siguiente && siguiente <= Number(r.hasta))) {
+      !rangosActivos(rangos).length) {
     throw new Error('HKA no confirmó el siguiente correlativo dentro del rango de PAGASI 18.');
   }
   return numeroFiscal(siguiente);
+}
+
+// HKA asigna los controles. En PAGASI 18 la 585 recibió el 00-00000001.
+function consecutivoControl(valor) {
+  const m = /^(?:\d+-)?(\d+)$/.exec(String(valor ?? '').trim());
+  return m && Number.isSafeInteger(Number(m[1])) ? Number(m[1]) : 0;
+}
+function ausenteEnHka(r) {
+  const d = detalleHka(r);
+  return r.http === 200 && String(r.respuesta?.codigo) === '203' &&
+    !d.numeroControl && !d.numeroDocumento && !d.transaccionId &&
+    r.respuesta.validaciones?.length === 1 &&
+    r.respuesta.validaciones[0] === 'Documento no encontrado en nuestra base de datos';
+}
+function confirmadoEnHka(r, intento, consulta) {
+  const d = detalleHka(r);
+  return (!r.http || r.http === 200) && String(r.respuesta?.codigo) === '200' &&
+    consecutivoControl(d.numeroControl) > 0 &&
+    ((!consulta && !d.transaccionId) || d.transaccionId === intento.transaccion) &&
+    (!d.numeroDocumento || Number(d.numeroDocumento) === Number(intento.numero));
+}
+function errorTemporal(texto) {
+  return Object.assign(new Error(texto), { reintentar: true });
 }
 
 async function conexionHka(env, ambiente, llamar) {
@@ -118,7 +141,7 @@ async function conexionHka(env, ambiente, llamar) {
       });
     } catch (error) {
       console.warn('Imprenta 18: error de transporte en', ruta, error.name);
-      throw new Error('No se pudo conectar con HKA (' + ruta.slice(5) + ').');
+      throw errorTemporal('No se pudo conectar con HKA (' + ruta.slice(5) + ').');
     } finally {
       clearTimeout(temporizador);
     }
@@ -136,17 +159,40 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
   const consulta = { serie: '', tipoDocumento: '01' };
   async function comprobarSecuencia(inicial, esperada) {
     const [ultimo, rangos] = await Promise.all([hka('/api/UltimoDocumento', consulta), hka('/api/ConsultaNumeraciones', {})]);
+    if ([ultimo, rangos].some(r => r.http >= 500 || ['204','500'].includes(String(r.respuesta?.codigo))))
+      throw errorTemporal('HKA no pudo verificar el correlativo en este momento.');
     const numero = siguienteFiscal(ultimo, rangos, inicial);
     if (esperada && Number(numero) !== esperada) throw new Error('La secuencia de HKA difiere de la del precierre. Actualiza la lectura.');
+    let controlAnterior = 0;
     if (Number(numero) === PRIMERA) {
       const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: numero });
-      if (estado.http !== 200 || String(estado.respuesta?.codigo) !== '203' || detalleHka(estado).numeroControl ||
-          !estado.respuesta.validaciones?.includes('Documento no encontrado en nuestra base de datos'))
+      if (!ausenteEnHka(estado))
         throw new Error('No se pudo descartar una emisión previa de la 585 en HKA.');
+    } else {
+      const previa = numeroFiscal(Number(numero) - 1);
+      const guardada = await storage.get('ultimaEmitida');
+      const controlLocal = guardada?.numero === previa && guardada.control ? guardada.control :
+        (await leer('numeracionVentas18/' + previa))?.control;
+      const controlHka = detalleHka(ultimo).numeroControl;
+      if (controlHka && controlLocal && consecutivoControl(controlHka) !== consecutivoControl(controlLocal))
+        throw new Error('El último control de HKA difiere del registrado en PAGASI 18.');
+      controlAnterior = consecutivoControl(controlHka || controlLocal);
+      if (!controlAnterior) throw new Error('Falta el control de la factura anterior ' + previa + '.');
     }
     if (await leer('numeracionVentas18/' + numero)) throw new Error('Ese número fiscal ya está vinculado en PAGASI 18.');
-    const rango = rangosActivos(rangos).find(r => Number(r.desde) <= Number(numero) && Number(numero) <= Number(r.hasta));
-    return { numero, hasta: Number(rango.hasta) };
+    const control = controlAnterior + 1;
+    const rango = rangosActivos(rangos).find(r => Number(r.desde) <= control && control <= Number(r.hasta));
+    if (!rango) throw new Error('HKA no muestra un rango activo para el control ' + control + '. Revisa la disponibilidad en la imprenta.');
+    return { numero, hasta: Number(rango.hasta), control, disponibles: Number(rango.hasta) - controlAnterior };
+  }
+
+  async function verificarPendiente(intento) {
+    const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: intento.numero });
+    if (confirmadoEnHka(estado, intento, true)) return String(detalleHka(estado).numeroControl);
+    if (ausenteEnHka(estado) && !intento.noReenviar) return '';
+    const mensaje = 'HKA no confirmó la factura ' + intento.numero + ' para la misma operación. No se reenvió.';
+    if (estado.http >= 500 || ['204','500'].includes(String(estado.respuesta?.codigo))) throw errorTemporal(mensaje);
+    throw new Error(mensaje);
   }
 
   async function revisarOctubre(datos) {
@@ -166,8 +212,22 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     }
     if (diferencias.size) throw new Error(Array.from(diferencias, ([motivo, grupo]) =>
       'Revisa ' + motivo + ' en ' + grupo.cantidad + ' documento(s) de octubre. Primera operación ' + grupo.primera + '.').join(' '));
+    const fila = documentos[numeradas], clave = datos.periodo + '/' + fila.id;
+    const pendiente = await storage.get('pendiente');
+    const anterior = await storage.get('emitida:' + clave);
+    const intento = anterior || pendiente;
+    let recuperar = false;
+    if (intento) {
+      if (intento.clave !== clave || intento.revision !== datos.revision || Number(intento.numero) !== PRIMERA + numeradas ||
+          intento.transaccion !== datos.documentos[0].Encabezado.IdentificacionDocumento.TransaccionId)
+        throw new Error('Concilia primero la operación ' + intento.operacion + ' de la factura ' + intento.numero + '.');
+      const control = anterior?.control || await verificarPendiente(intento);
+      // Un corte entre HKA y el libro no debe impedir recuperar el recibo en el próximo lote.
+      if (control) return { numero: intento.numero, vincular: true, validadas: datos.documentos.length };
+      recuperar = true;
+    }
     const secuencia = await comprobarSecuencia(PRIMERA, PRIMERA + numeradas);
-    return { ...secuencia, validadas: datos.documentos.length };
+    return { ...secuencia, recuperar, validadas: datos.documentos.length };
   }
 
   async function emitir(datos) {
@@ -183,17 +243,22 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     if (pendiente && (pendiente.clave !== clave || pendiente.revision !== datos.revision)) {
       throw new Error('Hay una factura pendiente de confirmar en HKA: ' + pendiente.numero + '.');
     }
-    let factura, intento = pendiente, resultado;
-    if (!intento) {
+    let intento = pendiente;
+    let control = pendiente && await verificarPendiente(pendiente);
+    if (!control) {
+      if (pendiente && (datos.recuperar !== true || Date.now() < (pendiente.revisarDesde || 0)))
+        throw errorTemporal('HKA no confirmó la factura ' + pendiente.numero + '. Revisa el mismo número antes de reintentar.');
       if (!idValido.test(datos.operacion)) throw new Error('Operación inválida.');
-      const { documentos, numeradas } = await leerPrecierre(leer, datos);
+      const [{ documentos, numeradas }, vinculada] = await Promise.all([
+        leerPrecierre(leer, datos),
+        periodoValido.test(datos.periodo) ? leer('precierresVentas18/' + datos.periodo + '/numeros/' + datos.operacion) : null
+      ]);
       const octubre = datos.periodo === '2026-10';
       const fila = octubre ? documentos[numeradas] : documentos.find(d => d.id === datos.operacion);
-      if (!fila || fila.id !== datos.operacion || fila.numero || fila.control ||
-          await leer('precierresVentas18/' + datos.periodo + '/numeros/' + datos.operacion))
+      if (!fila || fila.id !== datos.operacion || fila.numero || fila.control || vinculada)
         throw new Error('Selecciona la siguiente operación pendiente del precierre.');
       const original = octubre ? Declarado.fiscal(fila) : fila;
-      factura = datos.documento?.DocumentoElectronico;
+      const factura = datos.documento?.DocumentoElectronico;
       if (!fiscalValido(factura, original, hoy())) {
         throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
       }
@@ -205,27 +270,38 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
       }
       intento = { clave, revision: datos.revision, numero, operacion: datos.operacion, periodo: datos.periodo,
         transaccion: factura.Encabezado.IdentificacionDocumento.TransaccionId, fecha: original.fechaEmision };
+      if (pendiente && (numero !== pendiente.numero || intento.transaccion !== pendiente.transaccion ||
+          intento.fecha !== pendiente.fecha || intento.operacion !== pendiente.operacion))
+        throw new Error('Cambió la identidad de la factura pendiente. Se canceló el reenvío.');
       factura.Encabezado.IdentificacionDocumento.NumeroDocumento = numero;
+      intento.revisarDesde = Date.now() + 30000;
       await storage.put('pendiente', intento);
-      resultado = await hka('/api/Emision', { documentoElectronico: factura }).catch(() => ({}));
+      const resultado = await hka('/api/Emision', { documentoElectronico: factura }).catch(() => ({}));
+      const codigo = String(resultado.respuesta?.codigo || resultado.http || '');
+      if (confirmadoEnHka(resultado, intento, false)) {
+        control = String(detalleHka(resultado).numeroControl);
+      } else {
+        // Un duplicado o una respuesta positiva incompleta solo se concilia, jamás se vuelve a emitir.
+        if (codigo === '201' || String(resultado.respuesta?.codigo) === '200' || detalleHka(resultado).numeroControl) {
+          intento.noReenviar = true;
+          await storage.put('pendiente', intento);
+        }
+        control = await verificarPendiente(intento);
+        if (!control) {
+          const info = resultado.respuesta || {};
+          const detalle = [info.mensaje, ...(Array.isArray(info.validaciones) ? info.validaciones : [])]
+            .filter(Boolean).map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' · ').slice(0,450);
+          const mensaje = 'HKA no confirmó la factura ' + numero + ' (' + (codigo || 'sin respuesta') + '). ' + detalle;
+          if (!codigo || codigo === '204' || codigo === '500' || resultado.http >= 500) throw errorTemporal(mensaje);
+          throw new Error(mensaje);
+        }
+      }
     }
-    let dato = detalleHka(resultado || {});
-    let confirmado = String(resultado?.respuesta?.codigo) === '200' && dato.numeroControl &&
-      (!dato.transaccionId || dato.transaccionId === intento.transaccion) &&
-      (!dato.numeroDocumento || Number(dato.numeroDocumento) === Number(intento.numero));
-    if (!confirmado) {
-      const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: intento.numero }).catch(() => ({}));
-      dato = detalleHka(estado);
-      confirmado = String(estado.respuesta?.codigo) === '200' && !!dato.numeroControl && dato.transaccionId === intento.transaccion &&
-        (!dato.numeroDocumento || Number(dato.numeroDocumento) === Number(intento.numero));
-    }
-    if (!confirmado) {
-      throw new Error('HKA no confirmó la factura ' + intento.numero + ' (' + (resultado?.respuesta?.codigo || resultado?.http || 'respuesta pendiente') + '). Vuelve a consultar la misma operación.');
-    }
-    const recibo = { ...intento, control: String(dato.numeroControl) };
+    const { revisarDesde, noReenviar, ...identidad } = intento;
+    const recibo = { ...identidad, control };
     await storage.transaction(async tx => {
       await tx.put('emitida:' + clave, recibo);
-      await tx.put('ultimaEmitida', { numero: recibo.numero, fecha: recibo.fecha });
+      await tx.put('ultimaEmitida', { numero: recibo.numero, fecha: recibo.fecha, control });
       await tx.delete('pendiente');
     });
     return recibo;

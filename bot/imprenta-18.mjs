@@ -91,7 +91,7 @@ export class Imprenta18 {
       if (accion !== 'emitir') throw new Error('Acción de imprenta incorrecta.');
       return Response.json({ ok: true, respuesta: await flujo.emitir(datos) });
     } catch (e) {
-      return Response.json({ ok: false, error: e.message || 'No se pudo completar el envío a Imprenta.' }, { status: 409 });
+      return Response.json({ ok: false, reintentar: e.reintentar === true, error: e.message || 'No se pudo completar el envío a Imprenta.' }, { status: 409 });
     }
   }
 }

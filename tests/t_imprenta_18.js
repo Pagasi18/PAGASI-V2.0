@@ -28,7 +28,7 @@ const assert = require('node:assert/strict');
   assert.ok(llamadas.some(x => x.body?.usuario === 'demo-18'));
   assert.equal(llamadas.at(-1).url, 'https://demoemisionv2.thefactoryhka.com.ve/api/Emision');
   const { flujoProduccion18, siguienteFiscal } = await import('../bot/imprenta-18-emision.mjs');
-  const rango = { respuesta:{codigo:'200',numeraciones:[{ estado:'True',desde:'585',hasta:'1800',tipoDocumento:'TODOS',serie:'NO APLICA' }]} };
+  const rango = { respuesta:{codigo:'200',numeraciones:[{ estado:'True',desde:'1',hasta:'1200',tipoDocumento:'TODOS',serie:'NO APLICA' }]} };
   const sinPrevias = { respuesta:{codigo:'203',mensaje:'No existen documentos registrados'} };
   const vacia = {http:200,respuesta:{codigo:'203',mensaje:'Consulta no procesada',validaciones:['Empresa no ha emitido un documento con la información proporcionada']}};
   const ausente = {http:200,respuesta:{codigo:'203',validaciones:['Documento no encontrado en nuestra base de datos']}};
