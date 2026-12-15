@@ -336,13 +336,37 @@ var EnsayoImprenta18 = (function(){
       .finally(function(){ leyendoModo = false; });
   }
 
+  function confirmarImprenta(titulo,texto,etiqueta,boton,inicial,maximo){
+    return new Promise(function(resolve){
+      var dialogo = document.createElement('dialog');
+      dialogo.className = 'card';
+      dialogo.style.cssText = 'width:min(460px,92vw);padding:24px;margin:auto;color:var(--ink)';
+      dialogo.innerHTML = '<form method="dialog"><h3>' + esc(titulo) + '</h3><p>' + esc(texto) + '</p><label>' +
+        esc(etiqueta) + '<input class="fi" required></label><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">' +
+        '<button class="btn btn-g" type="button">Cancelar</button><button class="btn btn-p" value="aceptar">' + esc(boton) + '</button></div></form>';
+      var campo = dialogo.querySelector('input');
+      if(maximo){
+        campo.type = 'number'; campo.min = '1'; campo.max = String(maximo); campo.value = String(inicial);
+      } else campo.pattern = 'PRODUCCION';
+      dialogo.querySelector('button').onclick = function(){ dialogo.close(); };
+      dialogo.onclose = function(){
+        dialogo.remove();
+        resolve(dialogo.returnValue === 'aceptar' ? campo.value : '');
+      };
+      document.body.appendChild(dialogo);
+      dialogo.showModal();
+    });
+  }
+
   async function cambiarAmbiente(){
     if(!modoFiscal || ocupada || !isAdminUser()) return;
     var prod = modoFiscal.ambiente === 'produccion', confirmacion = '', inicial = '';
     if(prod){
       if(!confirm('¿Volver a pruebas en PAGASI 18?')) return;
     } else {
-      confirmacion = String(prompt('PASAR A PRODUCCIÓN · PAGASI 18\n\nLas facturas que envíes después serán fiscales. Para habilitar este ambiente, escribe PRODUCCION:', '') || '').trim().toUpperCase();
+      confirmacion = await confirmarImprenta('Pasar a producción · PAGASI 18',
+        'Los envíos serán fiscales. La primera factura digital inicia en 585 si HKA confirma que la serie está vacía.',
+        'Escribe PRODUCCION','Pasar a producción');
       if(confirmacion !== 'PRODUCCION') return;
       inicial = String(PRIMERA);
     }
@@ -433,7 +457,7 @@ var EnsayoImprenta18 = (function(){
         var fila = buscarOperacion(q, pendientes);
         if(!fila) throw new Error('Escribe el ID de una operación pendiente de este mes.');
         seleccion = [fila];
-      } else if(tipo === 'lote') {
+      } else if(tipo === 'lote' && periodo !== MES) {
         var entrada = prompt(pendientes.length + ' facturas pendientes del precierre. ¿Cuántas deseas emitir en orden? Máximo 200.', Math.min(20,pendientes.length));
         if(entrada === null) return;
         var cantidad = Number(entrada);
@@ -463,14 +487,36 @@ var EnsayoImprenta18 = (function(){
         mostrar(resumen + Array.from(fallas, ([error,d]) => d.cantidad + ' · ' + error + ' Primera operación: ' + d.primera).join(' · '));
         return;
       }
+      var secuencia;
+      if(fuente.excel && tipo !== 'una'){
+        mostrar(resumen + 'Verificando el precierre, la numeración y las líneas en el servidor…');
+        secuencia = await llamar('revisarOctubre',{periodo:periodo,revision:guardado.cabecera.revision,
+          documentos:preparados.map(x=>x.documento.DocumentoElectronico)});
+        if(secuencia.validadas !== preparados.length) throw new Error('El servidor no confirmó el lote completo.');
+        resumen += 'Siguiente factura ' + secuencia.numero + ' · Rango hasta ' + secuencia.hasta + '. ';
+      }
       if(tipo === 'ensayo'){
         if(fuente.excel) conciliacion(preparados,periodo,mostrar);
         else mostrar(resumen + 'Ensayo terminado.');
+        if(secuencia){
+          var salidaEnsayo = document.getElementById('imp18-salida');
+          if(salidaEnsayo && salidaEnsayo.dataset.periodo === periodo)
+            salidaEnsayo.prepend('Verificación del servidor completa · Siguiente factura ' + secuencia.numero + ' · Rango hasta ' + secuencia.hasta + '. ');
+        }
         return;
       }
       if(!modoFiscal || modoFiscal.ambiente !== 'produccion') throw new Error('Primero pasa la Imprenta a Producción.');
-      if(!confirm('EMISIÓN REAL · PAGASI 18\n\nSe enviarán ' + preparados.length + ' facturas del precierre ' + periodo
-          + ' a The Factory HKA con sus fechas e importes guardados. Cada factura tendrá número fiscal y control. ¿Emitir?')) return;
+      if(secuencia){
+        var maximo = Math.min(preparados.length,secuencia.hasta - Number(secuencia.numero) + 1);
+        if(!Number.isInteger(maximo) || maximo < 1) throw new Error('Verifica el rango de la imprenta.');
+        var autorizadas = Number(await confirmarImprenta('Emisión fiscal real · PAGASI 18',
+          resumen + 'Se enviarán en orden a HKA con fecha ' + _lbFechaVE(preparados[0].fila.fechaEmision) +
+          '. Cada documento consume un número de control. Se detendrá al primer error.',
+          'Cantidad de facturas de octubre (máximo ' + maximo + ')','Emitir en producción',maximo,maximo));
+        if(!Number.isInteger(autorizadas) || autorizadas < 1 || autorizadas > maximo){ mostrar('Lote cancelado.'); return; }
+        preparados = preparados.slice(0,autorizadas);
+      } else if(!confirm('EMISIÓN REAL · PAGASI 18\n\nSe enviarán ' + preparados.length + ' facturas del precierre ' + periodo
+          + ' a The Factory HKA con las fechas e importes conciliados. Cada factura tendrá número fiscal y control. ¿Emitir?')) return;
       var completadas = 0;
       for(var actual of preparados){
         var id = actual.fila.id;
@@ -478,7 +524,8 @@ var EnsayoImprenta18 = (function(){
         try{
           var recibo = await llamar('emitir',{periodo:periodo, revision:guardado.cabecera.revision, operacion:id, documento:actual.documento});
           if(recibo.operacion !== id || !normalizarNumero(String(recibo.numero)) || !recibo.control) throw new Error('Se recibió un resultado fiscal inesperado.');
-          await DB.vincularFacturaVentas18(periodo,id,String(recibo.numero),recibo.control);
+          if(recibo.revision !== guardado.cabecera.revision || recibo.periodo !== periodo) throw new Error('Revisa el período y la revisión de la factura.');
+          await DB.vincularFacturaVentas18(periodo,id,String(recibo.numero),recibo.control,guardado);
           completadas++;
         }catch(e){ throw new Error('Lote detenido en ' + id + '. ' + completadas + ' facturas vinculadas. ' + e.message); }
       }

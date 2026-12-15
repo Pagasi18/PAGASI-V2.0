@@ -30,6 +30,11 @@ const assert = require('node:assert/strict');
   const { flujoProduccion18, siguienteFiscal } = await import('../bot/imprenta-18-emision.mjs');
   const rango = { respuesta:{codigo:'200',numeraciones:[{ estado:'True',desde:'585',hasta:'1800',tipoDocumento:'TODOS',serie:'NO APLICA' }]} };
   const sinPrevias = { respuesta:{codigo:'203',mensaje:'No existen documentos registrados'} };
+  const vacia = {http:200,respuesta:{codigo:'203',mensaje:'Consulta no procesada',validaciones:['Empresa no ha emitido un documento con la información proporcionada']}};
+  const ausente = {http:200,respuesta:{codigo:'203',validaciones:['Documento no encontrado en nuestra base de datos']}};
+  assert.equal(siguienteFiscal(vacia,rango,585),'0000000585');
+  assert.throws(()=>siguienteFiscal(vacia,rango,1), /correlativo/);
+  assert.throws(()=>siguienteFiscal(ausente,rango,585), /correlativo/);
   assert.equal(siguienteFiscal(sinPrevias,rango,585),'0000000585');
   assert.equal(siguienteFiscal({respuesta:{codigo:200,numeroDocumento:585}},rango),'0000000586');
   assert.throws(() => siguienteFiscal(sinPrevias,rango,''), /correlativo/);
@@ -45,7 +50,7 @@ const assert = require('node:assert/strict');
   const filas = [fila,{...fila,id:'PAG-B'},{...fila,id:'PAG-C'}];
   const docs = { 'precierresVentas18/2026-12':{estado:'precierre',revision:1,partes:1},
     'precierresVentas18/2026-12/partes/1-0':{revision:1,contenido:JSON.stringify({proyecto:'pagasi-v2',periodo:'2026-12',documentos:filas})} };
-  let envios=0, ultimo=584, confirmar=true, estadoHka={};
+  let envios=0, ultimo=584, confirmar=true, estadoHka=ausente;
   const hka = async (ruta,datos) => {
     if(ruta==='/api/UltimoDocumento') return ultimo===584 ? sinPrevias : {respuesta:{codigo:200,numeroDocumento:ultimo}};
     if(ruta==='/api/ConsultaNumeraciones') return rango;
@@ -67,6 +72,23 @@ const assert = require('node:assert/strict');
     return {operacion:id,periodo:'2026-12',revision:1,documento:documento.documento};
   };
   const app = flujoProduccion18(storage, async ruta=>docs[ruta], hka, ()=> '2026-12-15');
+  const octubre = {...fila, id:'PAG-OCT',fechaEmision:'2026-10-31',precisionFuente:true,iva:8.001,
+    total:158.009,base:50.004,exento:100.004,
+    lineas:[{k:'intereses',monto:100.004,iva:0},{k:'protect',monto:50.004,iva:8.001}]};
+  docs['precierresVentas18/2026-10'] = {estado:'precierre',revision:2,partes:1,numeradas:0};
+  docs['precierresVentas18/2026-10/partes/2-0'] = {revision:2,contenido:JSON.stringify({
+    proyecto:'pagasi-v2',periodo:'2026-10',criterio:'excel-declarado',documentos:[octubre],
+    fuenteDeclarada:{sha256Datos:'7b6db484fbed548c8dfc2be8a8489afb2d71f05ab6bc41de6d1402fb3980c676'}})};
+  const facturaOct = solicitud('PAG-OCT','2026-10-31').documento.DocumentoElectronico;
+  const lote = {periodo:'2026-10',revision:2,documentos:[facturaOct]};
+  assert.equal((await app.revisarOctubre(lote)).numero,'0000000585');
+  assert.equal(db.size,0);
+  estadoHka={http:200,respuesta:{codigo:200,estado:{numeroControl:'00-1'}}};
+  await assert.rejects(app.revisarOctubre(lote),/emisión previa/);
+  estadoHka=ausente;
+  facturaOct.Encabezado.Totales.TotalAPagar='158.01';
+  await assert.rejects(app.revisarOctubre(lote),/operación/);
+  assert.equal(envios,0);
   await assert.rejects(app.emitir(solicitud('PAG-A')),/Primero pasa/);
   db.set('modo',{ambiente:'produccion',inicial:'585'});
   await assert.rejects(app.emitir(solicitud('PAG-A','2026-12-16')),/fecha de emisión/);

@@ -26,6 +26,7 @@ export class Imprenta18 {
     this.storage = ctx.storage;
     this.env = env;
     this.cola = Promise.resolve();
+    this.partes = new Map();
   }
 
   fetch(request) {
@@ -50,7 +51,7 @@ export class Imprenta18 {
           throw new Error('Para pasar a Producción escribe PRODUCCION.');
         }
         const hka = await conexionHka(this.env, AMBIENTES.produccion, fetch);
-        const inicial = datos.inicial || actual.inicial || '';
+        const inicial = '585';
         const [ultimo, rangos] = await Promise.all([
           hka('/api/UltimoDocumento', { serie: '', tipoDocumento: '01' }), hka('/api/ConsultaNumeraciones', {})
         ]);
@@ -65,14 +66,30 @@ export class Imprenta18 {
       }
       const hka = await conexionHka(this.env, AMBIENTES.produccion, fetch);
       const leer = async ruta => {
-        const r = await fetch(FIRESTORE + ruta, {
-          headers: { Authorization: request.headers.get('Authorization') }, signal: AbortSignal.timeout(10000)
-        });
+        // Las partes de una revisión son inmutables. Cabeceras y números siempre se consultan en vivo.
+        const parte = ruta.includes('/partes/');
+        if (parte && this.partes.has(ruta)) return this.partes.get(ruta);
+        const controlador = new AbortController();
+        const limite = setTimeout(() => controlador.abort(), 15000);
+        let r;
+        try {
+          r = await fetch(FIRESTORE + ruta, {
+            headers: { Authorization: request.headers.get('Authorization') }, signal: controlador.signal
+          });
+        } finally { clearTimeout(limite); }
         if (r.status === 404) return null;
         if (!r.ok) throw new Error('No se pudo verificar la operación de PAGASI 18 en Firestore.');
-        return objetoFirestore((await r.json()).fields);
+        const valor = objetoFirestore((await r.json()).fields);
+        if (parte) {
+          if (this.partes.size >= 100) this.partes.clear();
+          this.partes.set(ruta, valor);
+        }
+        return valor;
       };
-      return Response.json({ ok: true, respuesta: await flujoProduccion18(this.storage, leer, hka).emitir(datos) });
+      const flujo = flujoProduccion18(this.storage, leer, hka);
+      if (accion === 'revisarOctubre') return Response.json({ ok: true, respuesta: await flujo.revisarOctubre(datos) });
+      if (accion !== 'emitir') throw new Error('Acción de imprenta incorrecta.');
+      return Response.json({ ok: true, respuesta: await flujo.emitir(datos) });
     } catch (e) {
       return Response.json({ ok: false, error: e.message || 'No se pudo completar el envío a Imprenta.' }, { status: 409 });
     }
@@ -112,7 +129,7 @@ async function consultar(request, env, llamar = fetch){
     if(!b) return respuesta({ ok: false, error: 'Pedido sin JSON' }, 400);
     const modo = b.accion === 'probarProduccion' || b.ambiente === 'produccion' ? 'produccion' : 'demo';
     const A = AMBIENTES[modo], datos = b.datos || {};
-    if (['modo', 'cambiarAmbiente'].includes(b.accion) || (modo === 'produccion' && b.accion === 'emitir')) {
+    if (['modo', 'cambiarAmbiente', 'revisarOctubre'].includes(b.accion) || (modo === 'produccion' && b.accion === 'emitir')) {
       if (!env.IMPRENTA18) return respuesta({ ok: false, error: 'El servidor fiscal de PAGASI 18 no está configurado' }, 503);
       const stub = env.IMPRENTA18.get(env.IMPRENTA18.idFromName('pagasi-v2'));
       const r = await stub.fetch('https://interno.pagasi18/imprenta', {

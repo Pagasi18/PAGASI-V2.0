@@ -1,11 +1,12 @@
 // Emisión manual de las operaciones que ya están guardadas en el precierre de PAGASI 18.
+import Declarado from '../logic/ventas18-declarado.js';
 const fechaValida = /^\d{4}-(0[1-9]|1[0-2])-([012]\d|3[01])$/;
 const periodoValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 const idValido = /^[\w-]{1,128}$/;
 const numeroFiscal = n => String(n).padStart(10, '0');
 const centavos = v => Math.round(Number(v) * 100);
 const detalleHka = r => r.respuesta?.estado || r.respuesta?.resultado || r.respuesta || {};
-const respuesta = (datos, status = 200) => Response.json(datos, { status });
+const PRIMERA = 585;
 const hoyCaracas = () => new Date(Date.now() - 4 * 3600000).toISOString().slice(0, 10);
 
 function fechaMinima(hoy) {
@@ -21,7 +22,8 @@ function fiscalValido(factura, operacion, hoy) {
       !fechaValida.test(operacion.fechaEmision) || operacion.fechaEmision < fechaMinima(hoy) || operacion.fechaEmision > hoy ||
       id.FechaEmision !== operacion.fechaEmision.split('-').reverse().join('/') || id.FechaVencimiento !== id.FechaEmision ||
       id.TransaccionId !== operacion.id.replace(/[^a-z0-9]/gi, '').slice(0, 50)) return false;
-  if (!comprador?.NumeroIdentificacion || !comprador?.Correo) return false;
+  if (!comprador?.NumeroIdentificacion || !Array.isArray(comprador.Correo) || comprador.Correo.length !== 1 ||
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(comprador.Correo[0])) return false;
   if (operacion.rif) {
     const rif = (String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion).replace(/[^a-z0-9]/gi, '').toUpperCase();
     if (rif !== operacion.rif.replace(/[^a-z0-9]/gi, '').toUpperCase()) return false;
@@ -41,9 +43,9 @@ function fiscalValido(factura, operacion, hoy) {
     centavos(t.TotalAPagar) === centavos(operacion.total);
 }
 
-async function leerOperacion(leer, datos) {
-  const { periodo, operacion, revision } = datos;
-  if (!periodoValido.test(periodo) || periodo < '2026-10' || !idValido.test(operacion) || !Number.isInteger(revision)) {
+async function leerPrecierre(leer, datos) {
+  const { periodo, revision } = datos;
+  if (!periodoValido.test(periodo) || periodo < '2026-10' || !Number.isInteger(revision)) {
     throw new Error('Selecciona una operación de un precierre guardado.');
   }
   const ruta = 'precierresVentas18/' + periodo;
@@ -51,7 +53,6 @@ async function leerOperacion(leer, datos) {
   if (cab?.estado !== 'precierre' || cab.revision !== revision || !Number.isInteger(cab.partes) || cab.partes < 1 || cab.partes > 100) {
     throw new Error('El precierre cambió o ya está cerrado. Actualiza su lectura.');
   }
-  if (await leer(ruta + '/numeros/' + operacion)) throw new Error('La operación ya tiene factura vinculada.');
   const partes = [];
   for (let i = 0; i < cab.partes; i += 12) {
     const lote = await Promise.all(Array.from({ length: Math.min(12, cab.partes - i) }, (_, j) =>
@@ -64,24 +65,33 @@ async function leerOperacion(leer, datos) {
   const snapshot = JSON.parse(partes.join(''));
   if (snapshot.proyecto !== 'pagasi-v2' || snapshot.periodo !== periodo ||
       (periodo === '2026-10' && snapshot.criterio !== 'excel-declarado')) throw new Error('No se encontró el precierre aprobado de PAGASI 18.');
-  const fila = snapshot.documentos.find(d => d.id === operacion);
-  if (!fila || fila.numero || fila.control) throw new Error('La operación ya tiene número o no pertenece al precierre.');
   const vigente = await leer(ruta);
-  if (vigente?.estado !== 'precierre' || vigente.revision !== revision) throw new Error('La revisión del precierre cambió.');
-  return fila;
+  if (vigente?.estado !== 'precierre' || vigente.revision !== revision || vigente.numeradas !== cab.numeradas)
+    throw new Error('La revisión del precierre cambió.');
+  if (periodo === '2026-10' && snapshot.fuenteDeclarada?.sha256Datos !== '7b6db484fbed548c8dfc2be8a8489afb2d71f05ab6bc41de6d1402fb3980c676')
+    throw new Error('Verifica la fuente declarada del precierre de octubre.');
+  return { documentos: snapshot.documentos, numeradas: cab.numeradas || 0 };
+}
+
+function rangosActivos(rangos) {
+  if (String(rangos.respuesta?.codigo) !== '200' || (rangos.http && rangos.http !== 200)) return [];
+  return (detalleHka(rangos).numeraciones || []).filter(r =>
+    /^(true|activo)$/i.test(String(r.estado)) && /^(?:todos|factura|01)$/i.test(String(r.tipoDocumento)) &&
+    ['', 'no aplica'].includes(String(r.serie || '').trim().toLowerCase()));
 }
 
 function siguienteFiscal(ultimo, rangos, inicial) {
   const anterior = detalleHka(ultimo);
   const codigo = String(ultimo.respuesta?.codigo || '');
   const n = Number(anterior.numeroDocumento);
-  const noEmitidas = ['203', '205'].includes(codigo) && /no (se encontr|hay|existen|posee|tiene).*document|sin document/i.test(String(ultimo.respuesta?.mensaje || ''));
+  const sinHistorial = ultimo.respuesta?.validaciones?.some?.(v =>
+    /^Empresa no ha emitido un documento con la información proporcionada\.?$/i.test(String(v).trim()));
+  const noEmitidas = ['203', '205'].includes(codigo) && !anterior.numeroControl && !anterior.numeroDocumento &&
+    (sinHistorial || /^No existen documentos registrados\.?$/i.test(String(ultimo.respuesta?.mensaje || '')));
   const siguiente = codigo === '200' && Number.isSafeInteger(n) && n > 0 ? n + 1 : noEmitidas ? Number(inicial) : 0;
-  const activos = detalleHka(rangos).numeraciones || [];
-  if (!Number.isSafeInteger(siguiente) || siguiente < 1 || siguiente > 9999999999 ||
-      !activos.some(r => /^(true|activo)$/i.test(String(r.estado)) &&
-        /^(?:todos|factura|01)$/i.test(String(r.tipoDocumento)) && ['', 'no aplica'].includes(String(r.serie || '').trim().toLowerCase()) &&
-        Number(r.desde) <= siguiente && siguiente <= Number(r.hasta))) {
+  if ((ultimo.http && ultimo.http !== 200) || (noEmitidas && siguiente !== PRIMERA) ||
+      !Number.isSafeInteger(siguiente) || siguiente < PRIMERA || siguiente > 9999999999 ||
+      !rangosActivos(rangos).some(r => Number(r.desde) <= siguiente && siguiente <= Number(r.hasta))) {
     throw new Error('HKA no confirmó el siguiente correlativo dentro del rango de PAGASI 18.');
   }
   return numeroFiscal(siguiente);
@@ -116,6 +126,36 @@ async function conexionHka(env, ambiente, llamar) {
 }
 
 export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
+  const consulta = { serie: '', tipoDocumento: '01' };
+  async function comprobarSecuencia(inicial, esperada) {
+    const [ultimo, rangos] = await Promise.all([hka('/api/UltimoDocumento', consulta), hka('/api/ConsultaNumeraciones', {})]);
+    const numero = siguienteFiscal(ultimo, rangos, inicial);
+    if (esperada && Number(numero) !== esperada) throw new Error('La secuencia de HKA difiere de la del precierre. Actualiza la lectura.');
+    if (Number(numero) === PRIMERA) {
+      const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: numero });
+      if (estado.http !== 200 || String(estado.respuesta?.codigo) !== '203' || detalleHka(estado).numeroControl ||
+          !estado.respuesta.validaciones?.includes('Documento no encontrado en nuestra base de datos'))
+        throw new Error('No se pudo descartar una emisión previa de la 585 en HKA.');
+    }
+    if (await leer('numeracionVentas18/' + numero)) throw new Error('Ese número fiscal ya está vinculado en PAGASI 18.');
+    const rango = rangosActivos(rangos).find(r => Number(r.desde) <= Number(numero) && Number(numero) <= Number(r.hasta));
+    return { numero, hasta: Number(rango.hasta) };
+  }
+
+  async function revisarOctubre(datos) {
+    if (datos.periodo !== '2026-10' || !Array.isArray(datos.documentos) || !datos.documentos.length)
+      throw new Error('Se requiere el lote de octubre.');
+    const { documentos, numeradas } = await leerPrecierre(leer, datos);
+    const fecha = hoy();
+    for (const [i, factura] of datos.documentos.entries()) {
+      const fila = documentos[numeradas + i];
+      if (!fila || fila.numero || fila.control || !fiscalValido(factura, Declarado.fiscal(fila), fecha))
+        throw new Error('Revisa la operación ' + (fila?.id || i + 1) + ' del precierre de octubre.');
+    }
+    const secuencia = await comprobarSecuencia(PRIMERA, PRIMERA + numeradas);
+    return { ...secuencia, validadas: datos.documentos.length };
+  }
+
   async function emitir(datos) {
     const modo = await storage.get('modo');
     if (modo?.ambiente !== 'produccion') throw new Error('Primero pasa Imprenta de PAGASI 18 a Producción.');
@@ -129,17 +169,22 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     if (pendiente && (pendiente.clave !== clave || pendiente.revision !== datos.revision)) {
       throw new Error('Hay una factura pendiente de confirmar en HKA: ' + pendiente.numero + '.');
     }
-    const consulta = { serie: '', tipoDocumento: '01' };
     let factura, intento = pendiente, resultado;
     if (!intento) {
-      const original = await leerOperacion(leer, datos);
+      if (!idValido.test(datos.operacion)) throw new Error('Operación inválida.');
+      const { documentos, numeradas } = await leerPrecierre(leer, datos);
+      const octubre = datos.periodo === '2026-10';
+      const fila = octubre ? documentos[numeradas] : documentos.find(d => d.id === datos.operacion);
+      if (!fila || fila.id !== datos.operacion || fila.numero || fila.control ||
+          await leer('precierresVentas18/' + datos.periodo + '/numeros/' + datos.operacion))
+        throw new Error('Selecciona la siguiente operación pendiente del precierre.');
+      const original = octubre ? Declarado.fiscal(fila) : fila;
       factura = datos.documento?.DocumentoElectronico;
       if (!fiscalValido(factura, original, hoy())) {
         throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
       }
       // El correlativo se pide a la cuenta de PAGASI 18, incluso si hubo una emisión fuera de este panel.
-      const [ultimo, rangos] = await Promise.all([hka('/api/UltimoDocumento', consulta), hka('/api/ConsultaNumeraciones', {})]);
-      const numero = siguienteFiscal(ultimo, rangos, modo.inicial);
+      const { numero } = await comprobarSecuencia(modo.inicial, octubre ? PRIMERA + numeradas : null);
       const ultimoRegistrado = await storage.get('ultimaEmitida');
       if (ultimoRegistrado && (numero <= ultimoRegistrado.numero || original.fechaEmision < ultimoRegistrado.fecha)) {
         throw new Error('La fecha o el correlativo quedan antes de la última factura registrada en PAGASI 18.');
@@ -157,7 +202,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     if (!confirmado) {
       const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: intento.numero }).catch(() => ({}));
       dato = detalleHka(estado);
-      confirmado = !!dato.numeroControl && dato.transaccionId === intento.transaccion &&
+      confirmado = String(estado.respuesta?.codigo) === '200' && !!dato.numeroControl && dato.transaccionId === intento.transaccion &&
         (!dato.numeroDocumento || Number(dato.numeroDocumento) === Number(intento.numero));
     }
     if (!confirmado) {
@@ -171,7 +216,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     });
     return recibo;
   }
-  return { emitir };
+  return { emitir, revisarOctubre };
 }
 
 export { conexionHka, detalleHka, siguienteFiscal, fiscalValido };

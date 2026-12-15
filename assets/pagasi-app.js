@@ -2701,10 +2701,11 @@ DB.guardarPrecierreVentas18 = function(datos, revisionEsperada, motivo){
     partes.forEach(function(p,i){ tx.set(ref.collection('partes').doc(revision + '-' + i),{revision:revision,indice:i,contenido:p}); });
   });
 };
-DB.vincularFacturaVentas18 = async function(periodo, id, numero, control){
+DB.vincularFacturaVentas18 = async function(periodo, id, numero, control, precierreVerificado){
   if(!db) throw new Error('Sin conexión con la base de datos.');
   if(!/^\d{1,10}$/.test(numero) || !(Number(numero) > 0) || !String(control).trim()) throw new Error('Escribe número fiscal y control válidos.');
-  var guardado = await DB.getPrecierreVentas18(periodo), d = guardado && guardado.datos.documentos.find(function(x){ return x.id === id; });
+  var guardado = precierreVerificado || await DB.getPrecierreVentas18(periodo);
+  var d = guardado && guardado.datos.periodo === periodo && guardado.datos.documentos.find(function(x){ return x.id === id; });
   if(!d || guardado.cabecera.estado !== 'precierre') throw new Error('No se encontró la operación pendiente.');
   numero = numero.padStart(10,'0');
   var ref = db.collection('precierresVentas18').doc(periodo), nref = ref.collection('numeros').doc(id);
