@@ -51,6 +51,38 @@ var Ventas18Declarado = (function(){
         diferenciaComponentes:r2(totales.total-totales.exento-totales.base-totales.iva),
         diferenciaRedondeoIVA:r2(totales.iva-documentos.reduce(function(s,d){ return s+r2(d.iva); },0))}};
   }
-  return {preparar:preparar};
+  // El libro conserva la precisión del Excel. HKA suma las líneas ya redondeadas.
+  function fiscal(d){
+    var base = r2(d.base), exento = r2(d.exento), iva = r2(base * 0.16);
+    if(!d.precisionFuente || d.igtf !== 0 || !Number.isFinite(iva + exento) ||
+       Math.abs(iva - r2(d.iva)) > 0.010001 || Math.abs(r2(base + exento + iva) - r2(d.total)) > 0.020001)
+      throw new Error('La diferencia excede el redondeo de las líneas declaradas.');
+    var lineas = d.lineas.map(function(l){
+      if(!['intereses','protect'].includes(l.k)) throw new Error('Concepto ajeno al Excel de octubre.');
+      return Object.assign({},l,{monto:r2(l.monto),iva:l.k === 'protect' ? iva : 0});
+    });
+    return Object.assign({},d,{lineas:lineas,base:base,exento:exento,iva:iva,total:r2(base+exento+iva)});
+  }
+  function indiceAbonos(f){
+    return new Map(f.filas.map(function(arr){
+      var p = {};
+      f.columnas.forEach(function(k,i){ p[k] = arr[i]; });
+      return [String(p.id),p];
+    }));
+  }
+  function abonos(d,indice){
+    var partes = d.tasasOriginales.map(function(t){
+      var p = indice.get(String(t.pagoId));
+      if(!p || p.fecha !== t.fecha || Number(p.tasa) !== t.tasa || !(t.tasa > 1) || p.cred !== d.cred)
+        throw new Error('Revisa el abono y la tasa original en el Excel declarado.');
+      var monto = Number(p.interesBs)+Number(p.otrosBs)+Number(p.protectBs)+Number(p.ivaBs);
+      if(!Number.isFinite(monto) || monto < 0) throw new Error('Importe de abono inválido.');
+      return {id:String(p.id),fecha:p.fecha,tasa:t.tasa,monto:monto,cuenta:p.cuenta};
+    });
+    if(!partes.length || Math.abs(partes.reduce(function(s,p){ return s+p.monto; },0)-d.total)>0.00001)
+      throw new Error('Los abonos del Excel difieren del precierre.');
+    return partes.filter(function(p){ return p.monto > 0; });
+  }
+  return {preparar:preparar,fiscal:fiscal,indiceAbonos:indiceAbonos,abonos:abonos};
 })();
 if(typeof module !== 'undefined' && module.exports) module.exports = Ventas18Declarado;

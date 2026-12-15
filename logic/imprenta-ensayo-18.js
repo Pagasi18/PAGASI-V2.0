@@ -195,7 +195,7 @@ var EnsayoImprenta18 = (function(){
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
   }
 
-  var urlPdf = '', modoFiscal = null, leyendoModo = false, ocupada = false, correoRespaldo = '';
+  var urlPdf = '', modoFiscal = null, leyendoModo = false, ocupada = false, correoRespaldo = 'pagos@pagasi.io';
   var servidor18 = 'https://pagasi18-imprenta.pagasi-bot.workers.dev/imprenta';
 
   function salida(periodo){
@@ -225,9 +225,15 @@ var EnsayoImprenta18 = (function(){
       var r = await llamar('probarProduccion',{});
       var u = r.ultimaFactura || {}, n = r.numeraciones || {};
       var rangos = ((n.resultado || n).numeraciones || []).filter(x => /^(true|activo)$/i.test(String(x.estado)));
-      mostrar('The Factory HKA · Última factura: ' + ((u.resultado || u).numeroDocumento || u.mensaje || u.codigo || 'sin respuesta') +
-        ' · Rangos activos: ' + (rangos.map(x => x.desde + ' a ' + x.hasta + ' (' + x.serie + ')').join(', ') || 'sin rango confirmado'));
+      mostrar('The Factory HKA · Última factura: ' + detalleConsulta(u) +
+        ' · Rangos activos: ' + (rangos.map(x => x.desde + ' a ' + x.hasta + ' (' + x.serie + ' · ' + x.tipoDocumento + ')').join(', ') || 'sin rango confirmado'));
     }catch(e){ mostrar(e.message); }
+  }
+
+  function detalleConsulta(r){
+    var d = r.estado || r.resultado || r;
+    var validaciones = r.validaciones && JSON.stringify(r.validaciones).slice(0,500);
+    return [d.numeroDocumento,r.codigo,r.mensaje,r.descripcion,validaciones].filter(Boolean).join(' · ') || 'sin respuesta';
   }
 
   function buscar(q, filas){
@@ -266,7 +272,7 @@ var EnsayoImprenta18 = (function(){
       var r = await llamar(accion,{numeroDocumento:numero, serie:'', tipoDocumento:'01'});
       if(accion === 'estado'){
         var control = (r.resultado || {}).numeroControl || r.numeroControl;
-        mostrar('Factura ' + numero + ' · ' + (r.mensaje || r.descripcion || ('Código ' + (r.codigo ?? 'sin respuesta'))) +
+        mostrar('Factura ' + numero + ' · ' + detalleConsulta(r) +
           (control ? ' · Control en HKA ' + control : '') + (documento ? ' · Operación ' + documento.id : ''));
         return;
       }
@@ -338,10 +344,7 @@ var EnsayoImprenta18 = (function(){
     } else {
       confirmacion = String(prompt('PASAR A PRODUCCIÓN · PAGASI 18\n\nLas facturas que envíes después serán fiscales. Para habilitar este ambiente, escribe PRODUCCION:', '') || '').trim().toUpperCase();
       if(confirmacion !== 'PRODUCCION') return;
-      inicial = prompt('Si HKA aún no tiene facturas emitidas, indica el primer número digital autorizado para PAGASI 18. Déjalo vacío si HKA ya confirmó una factura previa.', modoFiscal.inicial || '');
-      if(inicial === null) return;
-      inicial = inicial.trim();
-      if(inicial && !normalizarNumero(inicial)){ salida(CV18UI.periodoActual())('Escribe un número fiscal válido.'); return; }
+      inicial = String(PRIMERA);
     }
     var mostrar = salida(CV18UI.periodoActual());
     ocupada = true;
@@ -360,8 +363,19 @@ var EnsayoImprenta18 = (function(){
     if(fila.fechaEmision < imprentaPrimeraFecha(hoy) || fila.fechaEmision > hoy)
       throw new Error('La fecha de emisión guardada (' + fila.fechaEmision + ') está fuera de la ventana. Revisa el precierre con el contador.');
     var cliente = _qbClienteDe(credito,fuente.clientes).ficha;
+    var abonos;
+    if(fuente.excel){
+      if(fila.pagoIds.length > 1){
+        abonos = Ventas18Declarado.abonos(fila,fuente.excel).map(function(a){
+          var pagoOriginal = fuente.pagos.get(a.id);
+          if(!pagoOriginal) throw new Error('Falta el pago original de un abono.');
+          return Object.assign({},a,{pago:pagoOriginal,esBs:ModeloFiscalImprenta18.esBs(pagoOriginal,fuente.cuentas)});
+        });
+      }
+      fila = Ventas18Declarado.fiscal(fila);
+    }
     var d = Object.assign({},fila,{pagoId:fila.id,fecha:fila.fechaCobro,numero:'0000000001'});
-    var modelo = ModeloFiscalImprenta18.documento({d:d,pago:pago,ficha:cliente,nombreCredito:credito.cli,tasa:fila.tasa,
+    var modelo = ModeloFiscalImprenta18.documento({d:d,pago:pago,ficha:cliente,nombreCredito:credito.cli,tasa:fila.tasa,abonos:abonos,
       esBs:ModeloFiscalImprenta18.esBs(pago,fuente.cuentas),fechaEmision:fila.fechaEmision,lineasEnBs:true,correoRespaldo:correoRespaldo});
     if(!modelo.documento || modelo.avisos.length) throw new Error(modelo.avisos.join(' · ') || 'El documento no está listo.');
     var r = modelo.resumen, centavos = function(v){ return Math.round(Number(v) * 100); };
@@ -369,6 +383,38 @@ var EnsayoImprenta18 = (function(){
         centavos(r.exentoBs) !== centavos(fila.exento) || centavos(r.ivaBs) !== centavos(fila.iva) ||
         centavos(r.igtfBs) !== centavos(fila.igtf)) throw new Error('El documento de HKA difiere de los importes del precierre al redondear.');
     return modelo.documento;
+  }
+
+  function conciliacion(preparados,periodo,mostrar){
+    var filas = [['Operación','Crédito','Cliente','Emisión prevista','Base Excel','Base fiscal','IVA Excel','IVA fiscal','Total Excel','Total fiscal','Diferencia Bs','Correo de respaldo','Abonos y tasas del Excel']];
+    var respaldo = 0, distintos = 0, varias = 0, total = 0, declarado = 0, iva = 0, base = 0;
+    preparados.forEach(function(x){
+      var f = x.fila, e = x.documento.DocumentoElectronico.Encabezado, t = e.Totales;
+      var usaRespaldo = e.Comprador.Correo[0] === correoRespaldo;
+      var diferencia = Math.round(t.TotalAPagar * 100) - Math.round(f.total * 100);
+      if(usaRespaldo) respaldo++;
+      if(diferencia || Math.round(t.TotalIVA * 100) !== Math.round(f.iva * 100)) distintos++;
+      if(f.tasa == null) varias++;
+      total += Math.round(t.TotalAPagar * 100);
+      base += Math.round(t.MontoGravadoTotal * 100);
+      iva += Math.round(t.TotalIVA * 100);
+      declarado += f.total;
+      filas.push([f.id,f.cred,f.cliente,f.fechaEmision,f.base,Number(t.MontoGravadoTotal),f.iva,Number(t.TotalIVA),f.total,
+        Number(t.TotalAPagar),diferencia/100,usaRespaldo ? 'Sí' : '',f.tasasOriginales.map(a=>a.pagoId+' · '+a.fecha+' · '+a.tasa).join(' / ')]);
+    });
+    var bs = n => (n/100).toLocaleString('es-VE',{minimumFractionDigits:2,maximumFractionDigits:2});
+    mostrar(preparados.length + ' documentos listos · Base Bs ' + bs(base) + ' · IVA Bs ' + bs(iva) + ' · Total fiscal Bs ' + bs(total) +
+      ' · Diferencia con el Excel Bs ' + bs(total-Math.round(declarado*100)) + ' · ' + distintos + ' con redondeo · ' +
+      respaldo + ' al correo de respaldo · ' + varias + ' con varias tasas.');
+    var el = document.getElementById('imp18-salida');
+    if(!el || el.dataset.periodo !== periodo) return;
+    var boton = document.createElement('button');
+    boton.className = 'btn btn-g btn-sm';
+    boton.textContent = 'Descargar conciliación de octubre';
+    boton.onclick = function(){
+      xlsxEscribir('PAGASI18_2026-10_conciliacion_fiscal.xlsx',[{name:'Pendientes en Bs',cols:[24,16,38,20,18,18,18,18,18,18,18,22,70],rows:filas}]);
+    };
+    el.appendChild(boton);
   }
 
   async function prepararLote(tipo){
@@ -400,6 +446,10 @@ var EnsayoImprenta18 = (function(){
         creditos:new Map((S.creds || []).map(c => [String(c.id),c])),
         clientes:_qbIndiceClientes(S.clientes || []), cuentas:typeof _cuentasBanc !== 'undefined' ? _cuentasBanc : []
       };
+      if(periodo === MES){
+        if(guardado.datos.criterio !== 'excel-declarado') throw new Error('Verifica el Excel declarado de octubre.');
+        fuente.excel = Ventas18Declarado.indiceAbonos(await DB.getFuenteVentas18(periodo));
+      }
       var fallas = new Map(), preparados = [];
       seleccion.forEach(function(fila){
         try{ preparados.push({fila:fila, documento:prepararFiscal(fila,hoy,fuente)}); }
@@ -413,7 +463,11 @@ var EnsayoImprenta18 = (function(){
         mostrar(resumen + Array.from(fallas, ([error,d]) => d.cantidad + ' · ' + error + ' Primera operación: ' + d.primera).join(' · '));
         return;
       }
-      if(tipo === 'ensayo'){ mostrar(resumen + 'Ensayo terminado.'); return; }
+      if(tipo === 'ensayo'){
+        if(fuente.excel) conciliacion(preparados,periodo,mostrar);
+        else mostrar(resumen + 'Ensayo terminado.');
+        return;
+      }
       if(!modoFiscal || modoFiscal.ambiente !== 'produccion') throw new Error('Primero pasa la Imprenta a Producción.');
       if(!confirm('EMISIÓN REAL · PAGASI 18\n\nSe enviarán ' + preparados.length + ' facturas del precierre ' + periodo
           + ' a The Factory HKA con sus fechas e importes guardados. Cada factura tendrá número fiscal y control. ¿Emitir?')) return;

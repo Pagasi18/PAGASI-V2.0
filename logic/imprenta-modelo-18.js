@@ -93,10 +93,19 @@ var ModeloFiscalImprenta18 = (function(){
   // Devuelve { documento, resumen, avisos[] }. Los dólares son los del sistema; los bolívares salen de multiplicar por
   // la tasa, línea por línea, y el céntimo que mueva el redondeo va a la línea exenta más grande: la factura en Bs
   // suma exactamente lo cobrado en Bs.
+  function formaPago(p, fecha, esBs, monto, tasa){
+    var descripcion = _impTxt(p.metodo || p.cuenta || (esBs ? 'Bolivares' : 'Divisas'),100);
+    var formaBs = /efectivo/i.test(descripcion) ? '08' : /m[oó]vil/i.test(descripcion) ? '02' : '03';
+    return {Descripcion:descripcion, Fecha:_impDMY(fecha), Forma:esBs ? formaBs : '09',
+      Monto:_imp2(monto), Moneda:esBs ? IMPRENTA_MONEDA_BS : IMPRENTA_MONEDA_USD,
+      TipoCambio:esBs ? '0.0000' : _impR4(tasa).toFixed(4)};
+  }
+
   function imprentaDocumento(o){
     o = o || {};
     var d = o.d || {}, p = o.pago || {}, tasa = _impR4(o.tasa), avisos = [], enBs = o.lineasEnBs === true;
-    if(!(tasa > 1) && !(enBs && o.esBs)) return { documento: null, resumen: null, avisos: ['No hay tasa para la fecha de este cobro.'] };
+    var desglosar = enBs && Array.isArray(o.abonos) && o.abonos.length > 0;
+    if(!(tasa > 1) && !(enBs && o.esBs) && !desglosar) return { documento: null, resumen: null, avisos: ['No hay tasa para la fecha de este cobro.'] };
     // El contador (2-dic-2026): "para efectos de la factura Fiscal el concepto de amortización de financiamiento no se
     // factura… no se genera un ingreso para la empresa, lo que ocurre es la disminución de un cargo diferido que se
     // presenta en el balance; se incluye en QuickBooks pero no se factura fiscalmente". La factura lleva solo los
@@ -133,10 +142,11 @@ var ModeloFiscalImprenta18 = (function(){
     };
     var esBs = !!o.esBs, fechaCobro = String(d.fecha || p.fecha || '').slice(0, 10), fechaEm = o.fechaEmision || fechaCobro;
     if(esBs && igtfUsd > 0.004) avisos.push('Este cobro entró en bolívares y tiene IGTF: el IGTF es solo de los pagos en divisas. Revísalo.');
-    var formaDesc = _impTxt(p.metodo || p.cuenta || (esBs ? 'Bolivares' : 'Divisas'), 100);
-    var forma = esBs
-      ? { Descripcion: formaDesc, Fecha: _impDMY(fechaCobro), Forma: /efectivo/i.test(formaDesc) ? '08' : (/m[oó]vil/i.test(formaDesc) ? '02' : '03'), Monto: _imp2(pagarB), Moneda: IMPRENTA_MONEDA_BS, TipoCambio: '0.0000' }
-      : { Descripcion: formaDesc, Fecha: _impDMY(fechaCobro), Forma: '09', Monto: _imp2(totalU), Moneda: IMPRENTA_MONEDA_USD, TipoCambio: tasa.toFixed(4) };
+    var formas = desglosar ? o.abonos.map(function(a){
+      var monto = a.esBs ? a.monto : a.monto / a.tasa;
+      if(!(a.tasa > 1) || !(_impR2(monto) > 0)) avisos.push('Revisar monto o tasa del abono ' + a.id);
+      return formaPago(a.pago,a.fecha,a.esBs,monto,a.tasa);
+    }) : [formaPago(p,fechaCobro,esBs,esBs ? pagarB : totalU,tasa)];
     var nroItems = String(items.length);
     var doc = { DocumentoElectronico: {
       Encabezado: {
@@ -157,7 +167,7 @@ var ModeloFiscalImprenta18 = (function(){
           TotalIVA: _imp2(ivB), MontoTotalConIVA: _imp2(conIvaB), TotalAPagar: _imp2(pagarB), MontoEnLetras: imprentaLetras(pagarB, IMPRENTA_MONEDA_BS),
           ListaRecargo: null, ListaDescBonificacion: null,
           ImpuestosSubtotal: impuestos(exB, grB, ivB, igtfBs, conIvaB), OtrosImpuestosSubtotal: null,
-          FormasPago: [forma],
+          FormasPago: formas,
           TotalIGTF: igtfBs > 0.004 ? _imp2(igtfBs) : null, TotalIGTF_VES: igtfBs > 0.004 ? _imp2(igtfBs) : null, MontoTotalOTI: null, MontoTotalIVAyOTI: null
         },
         TotalesRetencion: null,
