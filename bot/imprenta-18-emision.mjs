@@ -15,32 +15,36 @@ function fechaMinima(hoy) {
   return fecha.toISOString().slice(0, 10);
 }
 
-function fiscalValido(factura, operacion, hoy) {
+function diferenciaFiscal(factura, operacion, hoy) {
   const encabezado = factura?.Encabezado;
   const id = encabezado?.IdentificacionDocumento, comprador = encabezado?.Comprador;
-  if (!id || id.TipoDocumento !== '01' || id.Serie !== '' || id.Moneda !== 'BSD' ||
-      !fechaValida.test(operacion.fechaEmision) || operacion.fechaEmision < fechaMinima(hoy) || operacion.fechaEmision > hoy ||
-      id.FechaEmision !== operacion.fechaEmision.split('-').reverse().join('/') || id.FechaVencimiento !== id.FechaEmision ||
-      id.TransaccionId !== operacion.id.replace(/[^a-z0-9]/gi, '').slice(0, 50)) return false;
+  if (!id || id.TipoDocumento !== '01' || id.Serie !== '' || id.Moneda !== 'BSD') return 'encabezado';
+  if (!fechaValida.test(operacion.fechaEmision) || operacion.fechaEmision < fechaMinima(hoy) || operacion.fechaEmision > hoy ||
+      id.FechaEmision !== operacion.fechaEmision.split('-').reverse().join('/') || id.FechaVencimiento !== id.FechaEmision) return 'fecha de emisión';
+  if (id.TransaccionId !== operacion.id.replace(/[^a-z0-9]/gi, '').slice(0, 50)) return 'identificador de la operación';
   if (!comprador?.NumeroIdentificacion || !Array.isArray(comprador.Correo) || comprador.Correo.length !== 1 ||
-      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(comprador.Correo[0])) return false;
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(comprador.Correo[0])) return 'identificación o correo';
   if (operacion.rif) {
     const rif = (String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion).replace(/[^a-z0-9]/gi, '').toUpperCase();
-    if (rif !== operacion.rif.replace(/[^a-z0-9]/gi, '').toUpperCase()) return false;
+    if (rif !== operacion.rif.replace(/[^a-z0-9]/gi, '').toUpperCase()) return 'RIF del comprador';
   }
   const t = encabezado.Totales;
-  if (!t) return false;
+  if (!t) return 'totales';
   const items = factura.DetallesItems;
-  if (!t || !Array.isArray(items) || !items.length) return false;
+  if (!Array.isArray(items) || !items.length) return 'detalle';
   const esperadas = operacion.lineas.filter(l => l.k !== 'igtf' && centavos(l.monto) > 0);
   const claves = items.map(i => [String(i.CodigoPLU).toLowerCase(), centavos(i.PrecioItem), centavos(i.ValorIVA)].join(':')).sort();
   const canonicas = esperadas.map(l => [l.k, centavos(l.monto), centavos(l.iva)].join(':')).sort();
-  return JSON.stringify(claves) === JSON.stringify(canonicas) &&
-    centavos(t.MontoExentoTotal) === centavos(operacion.exento) &&
+  if (JSON.stringify(claves) !== JSON.stringify(canonicas)) return 'líneas de la factura';
+  return centavos(t.MontoExentoTotal) === centavos(operacion.exento) &&
     centavos(t.MontoGravadoTotal) === centavos(operacion.base) &&
     centavos(t.TotalIVA) === centavos(operacion.iva) &&
     centavos(t.TotalIGTF ?? 0) === centavos(operacion.igtf) &&
-    centavos(t.TotalAPagar) === centavos(operacion.total);
+    centavos(t.TotalAPagar) === centavos(operacion.total) ? '' : 'totales';
+}
+
+function fiscalValido(factura, operacion, hoy) {
+  return diferenciaFiscal(factura, operacion, hoy) === '';
 }
 
 async function leerPrecierre(leer, datos) {
@@ -147,11 +151,18 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
       throw new Error('Se requiere el lote de octubre.');
     const { documentos, numeradas } = await leerPrecierre(leer, datos);
     const fecha = hoy();
+    const diferencias = new Map();
     for (const [i, factura] of datos.documentos.entries()) {
       const fila = documentos[numeradas + i];
-      if (!fila || fila.numero || fila.control || !fiscalValido(factura, Declarado.fiscal(fila), fecha))
-        throw new Error('Revisa la operación ' + (fila?.id || i + 1) + ' del precierre de octubre.');
+      const motivo = !fila || fila.numero || fila.control ? 'numeración' : diferenciaFiscal(factura, Declarado.fiscal(fila), fecha);
+      if (motivo) {
+        const grupo = diferencias.get(motivo) || { primera: fila?.id || i + 1, cantidad: 0 };
+        grupo.cantidad++;
+        diferencias.set(motivo, grupo);
+      }
     }
+    if (diferencias.size) throw new Error(Array.from(diferencias, ([motivo, grupo]) =>
+      'Revisa ' + motivo + ' en ' + grupo.cantidad + ' documento(s) de octubre. Primera operación ' + grupo.primera + '.').join(' '));
     const secuencia = await comprobarSecuencia(PRIMERA, PRIMERA + numeradas);
     return { ...secuencia, validadas: datos.documentos.length };
   }

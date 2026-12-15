@@ -73,9 +73,21 @@ var ModeloFiscalImprenta18 = (function(){
     return (cuentas || []).some(function(c){ return c && /^(BS\.?|BSD|VES|VEF|VED)$/i.test(_impTxt(c.moneda)) && _impTxt(c.nombre || c.id).toLowerCase() === n; });
   }
 
-  function imprentaComprador(ficha, nombreCredito, correoRespaldo){
+  function imprentaComprador(ficha, nombreCredito, correoRespaldo, rifPrecierre){
     ficha = ficha || {};
-    var bruto = _impTxt(ficha.cedula || ficha.rif).toUpperCase(), letra = (/^[VEJGPC]/.exec(bruto) || ['V'])[0], num = bruto.replace(/\D/g, '');
+    var bruto = _impTxt(ficha.cedula || ficha.rif).toUpperCase();
+    // El libro prioriza el RIF. Exigir que la identidad congelada siga en la ficha.
+    if(rifPrecierre){
+      var normalizar = function(v){
+        var id = _impTxt(v).toUpperCase().replace(/[.\s-]/g,'');
+        return /^\d+$/.test(id) ? 'V' + id : id;
+      };
+      var esperado = normalizar(rifPrecierre);
+      if(!/^[VEJGPC]\d+$/.test(esperado) || ![ficha.rif,ficha.cedula].some(function(v){ return normalizar(v) === esperado; }))
+        throw new Error('La identificación fiscal del precierre no coincide con el RIF ni con la cédula de la ficha.');
+      bruto = esperado;
+    }
+    var letra = (/^[VEJGPC]/.exec(bruto) || ['V'])[0], num = bruto.replace(/\D/g, '');
     var dir = [ficha.dir, ficha.direccion, ficha.ciudad, ficha.estado_ve || ficha.estadoVe].map(function(x){ return _impTxt(x); }).filter(function(x, i, a){ return x && a.indexOf(x) === i; }).join(', ');
     var tel = _impTxt(ficha.tel || ficha.wa).replace(/[^\d+\-]/g, ''), correo = _impTxt(ficha.email).toLowerCase();
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) correo = _impTxt(correoRespaldo).toLowerCase();
@@ -159,7 +171,7 @@ var ModeloFiscalImprenta18 = (function(){
           Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impId(d.pagoId) || null, UrlPdf: null
         },
         FacturaGuia: null, Vendedor: null,
-        Comprador: imprentaComprador(o.ficha, o.nombreCredito, o.correoRespaldo),
+        Comprador: imprentaComprador(o.ficha, o.nombreCredito, o.correoRespaldo, d.precisionFuente && d.rif),
         SujetoRetenido: null, Tercero: null,
         Totales: {
           NroItems: nroItems, MontoGravadoTotal: _imp2(grB), MontoExentoTotal: _imp2(exB), MontoPercibidoTotal: '0.00',

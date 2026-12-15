@@ -80,6 +80,14 @@ const assert = require('node:assert/strict');
     proyecto:'pagasi-v2',periodo:'2026-10',criterio:'excel-declarado',documentos:[octubre],
     fuenteDeclarada:{sha256Datos:'7b6db484fbed548c8dfc2be8a8489afb2d71f05ab6bc41de6d1402fb3980c676'}})};
   const facturaOct = solicitud('PAG-OCT','2026-10-31').documento.DocumentoElectronico;
+  const ficha = {cedula:'12345678',rif:'V-12345678-9',email:'prueba@example.invalid'};
+  const conFicha = rif => ctx.ModeloFiscalImprenta18.documento({
+    d:{...octubre,rif,pagoId:octubre.id,fecha:octubre.fechaEmision},ficha,esBs:true,lineasEnBs:true
+  }).documento.DocumentoElectronico.Encabezado.Comprador;
+  assert.equal(conFicha('V-123456789').NumeroIdentificacion,'123456789');
+  assert.equal(conFicha('V-12345678').NumeroIdentificacion,'12345678');
+  assert.throws(()=>conFicha('V-99887766'),/identificación fiscal/);
+  assert.equal(ficha.cedula,'12345678');
   const lote = {periodo:'2026-10',revision:2,documentos:[facturaOct]};
   assert.equal((await app.revisarOctubre(lote)).numero,'0000000585');
   assert.equal(db.size,0);
