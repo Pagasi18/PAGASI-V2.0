@@ -25,8 +25,11 @@ function diferenciaFiscal(factura, operacion, hoy) {
   if (!comprador?.NumeroIdentificacion || !Array.isArray(comprador.Correo) || comprador.Correo.length !== 1 ||
       !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(comprador.Correo[0])) return 'identificación o correo';
   if (operacion.rif) {
-    const rif = (String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion).replace(/[^a-z0-9]/gi, '').toUpperCase();
-    if (rif !== operacion.rif.replace(/[^a-z0-9]/gi, '').toUpperCase()) return 'RIF del comprador';
+    const rif = String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion;
+    const guardado = String(operacion.rif).replace(/[.\s-]/g, '').toUpperCase();
+    // Igual que en el libro, la cédula sin letra se registra como V. Conservar todos los dígitos.
+    const esperado = operacion.precisionFuente && /^\d+$/.test(guardado) ? 'V' + guardado : guardado;
+    if (!/^[VEJGPC]\d+$/.test(rif) || rif !== esperado) return 'RIF del comprador';
   }
   const t = encabezado.Totales;
   if (!t) return 'totales';
@@ -195,7 +198,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
         throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
       }
       // El correlativo se pide a la cuenta de PAGASI 18, incluso si hubo una emisión fuera de este panel.
-      const { numero } = await comprobarSecuencia(modo.inicial, octubre ? PRIMERA + numeradas : null);
+      const { numero } = await comprobarSecuencia(octubre ? PRIMERA : modo.inicial, octubre ? PRIMERA + numeradas : null);
       const ultimoRegistrado = await storage.get('ultimaEmitida');
       if (ultimoRegistrado && (numero <= ultimoRegistrado.numero || original.fechaEmision < ultimoRegistrado.fecha)) {
         throw new Error('La fecha o el correlativo quedan antes de la última factura registrada en PAGASI 18.');

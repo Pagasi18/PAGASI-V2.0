@@ -88,6 +88,12 @@ const assert = require('node:assert/strict');
   assert.equal(conFicha('V-12345678').NumeroIdentificacion,'12345678');
   assert.throws(()=>conFicha('V-99887766'),/identificación fiscal/);
   assert.equal(ficha.cedula,'12345678');
+  const {fiscalValido} = await import('../bot/imprenta-18-emision.mjs');
+  const declarado = require('../logic/ventas18-declarado.js').fiscal(octubre);
+  for(const rif of ['V-12345678','12.345.678','1234567-8'])
+    assert.equal(fiscalValido(facturaOct,{...declarado,rif},'2026-12-15'),true);
+  for(const rif of ['E-12345678','12345679','V-012345678','V12345678x'])
+    assert.equal(fiscalValido(facturaOct,{...declarado,rif},'2026-12-15'),false);
   const lote = {periodo:'2026-10',revision:2,documentos:[facturaOct]};
   assert.equal((await app.revisarOctubre(lote)).numero,'0000000585');
   assert.equal(db.size,0);
