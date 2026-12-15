@@ -149,10 +149,20 @@ var CV18 = (function(){
     return resultado;
   }
   function vencidas(datos){ var min = EnsayoImprenta18.primeraFecha(hoy()); return datos.documentos.filter(function(d){ return d.fechaEmision < min; }).length; }
+  function reprogramarOctubre(datos, fechaHoy){
+    var fecha = EnsayoImprenta18.primeraFecha(fechaHoy);
+    if(datos.periodo !== '2026-10' || datos.criterio !== 'excel-declarado' || !fecha.startsWith(datos.periodo + '-'))
+      throw new Error('La fecha más antigua disponible ya queda fuera del período aprobado.');
+    if(datos.documentos.some(function(d){ return d.numero || d.control; }))
+      throw new Error('Ya hay facturas vinculadas en el precierre.');
+    return Object.assign({},datos,{documentos:datos.documentos.map(function(d){
+      return Object.assign({},d,{fechaEmision:fecha});
+    })});
+  }
   function cambios(datos){
     var actuales = (S.pagos || []).filter(function(p){ return p && String(p.fecha).slice(0,7) === datos.periodo; }).map(huellaPago).sort(function(a,b){ return a[0].localeCompare(b[0]); });
     return JSON.stringify(actuales) !== JSON.stringify(datos.fuente);
   }
   return {activo:activo,leer:leer,preparar:preparar,calcular:calcular,grupos:grupos,totales:totales,
-    filasLibro:filasLibro,filasQuickbooks:filasQuickbooks,vencidas:vencidas,cambios:cambios,hoy:hoy,copia:copia};
+    filasLibro:filasLibro,filasQuickbooks:filasQuickbooks,vencidas:vencidas,reprogramarOctubre:reprogramarOctubre,cambios:cambios,hoy:hoy,copia:copia};
 })();

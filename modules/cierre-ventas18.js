@@ -57,6 +57,13 @@ var CV18UI = (function(){
     if(historico && d.fuenteDeclarada.diferenciaRedondeoIVA) h += '<p>Se conserva la precisión original del Excel: el IVA total declarado es ' + monto(t.iva) + '. Sumar el IVA ya redondeado a dos decimales por documento produce una diferencia de ' + monto(d.fuenteDeclarada.diferenciaRedondeoIVA) + ', aceptada previamente por Jesús. No se agrega un ajuste a ninguna factura.</p>';
     if(historico && d.fuenteDeclarada.diferenciaComponentes) h += '<p>El total también conserva la suma con precisión original. Al sumar los componentes ya redondeados se obtiene una diferencia de ' + monto(Math.abs(d.fuenteDeclarada.diferenciaComponentes)) + '.</p>';
     if(vencidas) h += '<p role="alert"><span class="bdg b-r">Revisar fechas</span> ' + vencidas + ' fechas quedaron fuera de los 45 días. ' + (historico ? 'Administración debe revisar las fechas de emisión; los importes y tasas declarados se conservan.' : 'Se conserva el precierre; administración debe revisar fechas y tasas antes de emitir.') + '</p>';
+    var fechaMinima = EnsayoImprenta18.primeraFecha(CV18.hoy());
+    if(historico && reg && reg.cabecera.estado === 'precierre' && sinNumero === t.documentos && !reg.cabecera.numeradas && vencidas &&
+        isAdminUser() && S.reportesTab === 'imprentaensayo' && fechaMinima.startsWith(periodo + '-')) {
+      h += '<details><summary>Actualizar fecha de emisión prevista</summary><p>Se guardará el ' + esc(_lbFechaVE(fechaMinima)) +
+        ' como fecha prevista para los ' + t.documentos + ' documentos de octubre. Se conservan los cobros, tasas e importes del Excel declarado.</p>' +
+        '<button class="btn btn-p btn-sm" onclick="CV18UI.guardarFechaOctubre(this)">Guardar fecha del precierre</button></details>';
+    }
     if(reg && CV18.cambios(d)) h += '<p role="alert"><span class="bdg b-a">Cambios posteriores</span> Los cobros actuales difieren de la copia guardada. Los reportes siguen usando el precierre.</p>';
     if(d.pendientes.length) h += '<details><summary>Ver cobros no incluidos (' + d.pendientes.length + ')</summary><p>' + esc(d.pendientes.join(', ')) + '</p></details>';
     h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">'
@@ -103,6 +110,22 @@ var CV18UI = (function(){
     ocupado = true;
     try{ var d = await CV18.preparar(p); ocupado = false; await guardar(c.registro.cabecera.revision,motivo,d); }
     catch(e){ ocupado = false; toast(e.message,'error'); }
+  }
+  async function guardarFechaOctubre(boton){
+    if(ocupado || !isAdminUser() || periodoActual() !== '2026-10') return;
+    var c = CV18.leer('2026-10'), reg = c.registro;
+    if(!reg || c.cargando || c.error || reg.cabecera.estado !== 'precierre' || reg.cabecera.numeradas) return;
+    ocupado = true;
+    boton.disabled = true;
+    try{
+      var d = CV18.reprogramarOctubre(reg.datos,CV18.hoy());
+      await DB.guardarPrecierreVentas18(d,reg.cabecera.revision,'Fecha de emisión prevista al límite de 45 días: ' + d.documentos[0].fechaEmision + '. Se conserva el Excel declarado.');
+      var lectura = CV18.leer('2026-10',true);
+      await lectura.promesa;
+      if(lectura.error) throw new Error('La fecha se guardó. Actualiza la lectura para verificar la revisión.');
+      toast('Fecha del precierre guardada.','success');
+    }catch(e){ toast(e.message,'error'); }
+    finally{ ocupado = false; boton.disabled = false; }
   }
   async function vincular(){
     if(ocupado || !isAdminUser()) return;
@@ -172,7 +195,7 @@ var CV18UI = (function(){
     if(d.fuenteDeclarada) hojas.push({name:'Tasas del Excel',cols:[24,24,18,20],rows:[['Operación','Cobro incluido','Fecha original','Tasa original Bs']].concat(d.documentos.flatMap(function(x){ return x.tasasOriginales.map(function(t){ return [x.id,t.pagoId,t.fecha,t.tasa]; }); }))});
     return xlsxEscribir(nombre + '_Libro_Bs.xlsx',hojas);
   }
-  return {panel:panel,repintar:repintar,periodo:periodo,periodoActual:periodoActual,datos:datos,preparar:preparar,guardar:guardar,revisar:revisar,vincular:vincular,exportar:exportar,
+  return {panel:panel,repintar:repintar,periodo:periodo,periodoActual:periodoActual,datos:datos,preparar:preparar,guardar:guardar,revisar:revisar,guardarFechaOctubre:guardarFechaOctubre,vincular:vincular,exportar:exportar,
     actualizar:function(){ CV18.leer(periodoActual(),true); repintar(); },
     buscar:function(v){ S.cv18Buscar = v; var el = document.getElementById('cv18-tabla'); if(el) el.innerHTML = tabla(datos(periodoActual()),false); }};
 })();
