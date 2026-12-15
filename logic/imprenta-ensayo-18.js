@@ -348,7 +348,8 @@ var EnsayoImprenta18 = (function(){
     try{
       modoFiscal = await llamar('cambiarAmbiente',{ambiente:prod ? 'demo' : 'produccion',confirmacion:confirmacion,inicial:inicial});
       repintarControles();
-      mostrar(prod ? 'Imprenta de PAGASI 18 en pruebas.' : 'Producción activa · siguiente factura confirmada: ' + modoFiscal.siguiente);
+      mostrar(prod ? 'Imprenta de PAGASI 18 en pruebas.' : 'Producción activa · ' +
+        (modoFiscal.siguiente ? 'Siguiente factura confirmada: ' + modoFiscal.siguiente : modoFiscal.aviso));
     }catch(e){ mostrar(e.message); }
     finally{ ocupada = false; }
   }
@@ -441,7 +442,8 @@ var EnsayoImprenta18 = (function(){
     return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">'
       + '<span class="bdg ' + (prod ? 'b-r">PRODUCCIÓN · facturas reales' : 'b-a">Ambiente de pruebas') + '</span>'
       + (modoFiscal ? '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.cambiarAmbiente()">' + (prod ? 'Volver a pruebas' : 'Pasar a PRODUCCIÓN') + '</button>' : '')
-      + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
+      + '</div>' + (prod && modoFiscal.aviso ? '<p class="cs">' + esc(modoFiscal.aviso) + '</p>' : '')
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
       + '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.conexion()">Probar conexión</button>'
       + '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.prepararLote(&quot;ensayo&quot;)">Ensayo: totales del mes</button>'
       + '<button class="btn btn-p btn-sm" onclick="EnsayoImprenta18.prepararLote(&quot;una&quot;)"' + (prod ? '' : ' disabled') + '>Emitir esta factura</button>'

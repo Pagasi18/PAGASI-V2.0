@@ -54,8 +54,12 @@ export class Imprenta18 {
         const [ultimo, rangos] = await Promise.all([
           hka('/api/UltimoDocumento', { serie: '', tipoDocumento: '01' }), hka('/api/ConsultaNumeraciones', {})
         ]);
-        const siguiente = siguienteFiscal(ultimo, rangos, inicial);
-        const modo = { ambiente: 'produccion', inicial: String(inicial), siguiente };
+        if (String(rangos.respuesta?.codigo) !== '200') throw new Error('HKA no confirmó los rangos de producción de PAGASI 18.');
+        let siguiente = '', aviso = '';
+        try { siguiente = siguienteFiscal(ultimo, rangos, inicial); }
+        catch (error) { aviso = error.message; }
+        // Cambiar de ambiente no asigna números. La emisión vuelve a verificar el siguiente con HKA.
+        const modo = { ambiente: 'produccion', inicial: String(inicial), siguiente, aviso };
         await this.storage.put('modo', modo);
         return Response.json({ ok: true, respuesta: modo });
       }
@@ -141,8 +145,10 @@ async function consultar(request, env, llamar = fetch){
     if(b.accion === 'pdf') cuerpo.tipoArchivo = 'PDF';
     const r = await leer(ruta, cuerpo);
     return respuesta({ ok: r.http === 200, ambiente: A.nombre, ...r });
-  } catch {
-    return respuesta({ ok: false, error: 'No se pudo completar la consulta de imprenta' }, 502);
+  } catch (e) {
+    const mensaje = String(e.message || '');
+    const conocido = /^(Faltan credenciales de PAGASI 18 en este ambiente|La imprenta no aceptó la conexión de PAGASI 18|No se pudo conectar con HKA \([A-Za-z]+\)\.)$/.test(mensaje);
+    return respuesta({ ok: false, error: conocido ? mensaje : 'No se pudo completar la consulta de imprenta' }, 502);
   }
 }
 

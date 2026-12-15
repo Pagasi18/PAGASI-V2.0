@@ -90,11 +90,22 @@ function siguienteFiscal(ultimo, rangos, inicial) {
 async function conexionHka(env, ambiente, llamar) {
   const A = ambiente;
   if (!env[A.usuario] || !env[A.clave]) throw new Error('Faltan credenciales de PAGASI 18 en este ambiente');
-  const post = (ruta, datos, token) => llamar(A.url + ruta, {
-    method: 'POST', signal: AbortSignal.timeout(20000), headers: {
-      'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {})
-    }, body: JSON.stringify(datos)
-  });
+  const post = async (ruta, datos, token) => {
+    const controller = new AbortController();
+    const temporizador = setTimeout(() => controller.abort(), 20000);
+    try {
+      return await llamar(A.url + ruta, {
+        method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: JSON.stringify(datos)
+      });
+    } catch (error) {
+      console.warn('Imprenta 18: error de transporte en', ruta, error.name);
+      throw new Error('No se pudo conectar con HKA (' + ruta.slice(5) + ').');
+    } finally {
+      clearTimeout(temporizador);
+    }
+  };
   const acceso = await post('/api/Autenticacion', { usuario: env[A.usuario], clave: env[A.clave] });
   const sesion = await acceso.json().catch(() => ({}));
   if (!acceso.ok || !sesion.token) throw new Error('La imprenta no aceptó la conexión de PAGASI 18');
