@@ -195,24 +195,23 @@ var EnsayoImprenta18 = (function(){
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
   }
 
-  var urlPdf = '';
+  var urlPdf = '', modoFiscal = null, leyendoModo = false, ocupada = false, correoRespaldo = '';
   var servidor18 = 'https://pagasi18-imprenta.pagasi-bot.workers.dev/imprenta';
 
   function salida(periodo){
-    var el = document.getElementById('imp18-salida');
+    var el = typeof document === 'undefined' ? null : document.getElementById('imp18-salida');
     if(!el || el.dataset.periodo !== periodo) return function(){};
     return function(mensaje){
       if(document.getElementById('imp18-salida') === el) el.textContent = mensaje;
     };
   }
 
-  async function llamar(accion, datos){
-    if(!['probarProduccion','estado','pdf'].includes(accion)) throw new Error('La emisión no está habilitada.');
+  async function llamar(accion, datos, ambiente){
     var u = typeof firebase !== 'undefined' && firebase.auth().currentUser;
     if(!u || !isAdminUser()) throw new Error('Se requiere un administrador activo de PAGASI 18.');
     var r = await fetch(servidor18, {
       method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + await u.getIdToken()},
-      body:JSON.stringify({accion:accion, ambiente:'produccion', datos:datos || {}})
+      body:JSON.stringify({accion:accion, ambiente:ambiente || 'produccion', datos:datos || {}})
     });
     var x = await r.json();
     if(!r.ok || !x.ok) throw new Error(x.error || 'No se pudo completar la operación.');
@@ -224,8 +223,10 @@ var EnsayoImprenta18 = (function(){
     try{
       mostrar('Consultando la conexión de producción…');
       var r = await llamar('probarProduccion',{});
-      mostrar('The Factory HKA · Consulta de numeraciones: ' + ((r.numeraciones || {}).codigo ?? 'sin respuesta') +
-        ' · Última factura: ' + ((r.ultimaFactura || {}).codigo ?? 'sin respuesta'));
+      var u = r.ultimaFactura || {}, n = r.numeraciones || {};
+      var rangos = ((n.resultado || n).numeraciones || []).filter(x => /^(true|activo)$/i.test(String(x.estado)));
+      mostrar('The Factory HKA · Última factura: ' + ((u.resultado || u).numeroDocumento || u.mensaje || u.codigo || 'sin respuesta') +
+        ' · Rangos activos: ' + (rangos.map(x => x.desde + ' a ' + x.hasta + ' (' + x.serie + ')').join(', ') || 'sin rango confirmado'));
     }catch(e){ mostrar(e.message); }
   }
 
@@ -298,7 +299,7 @@ var EnsayoImprenta18 = (function(){
       if(!datos){ mostrar('Emisión en lote deshabilitada. Prepara la vista previa para ver las operaciones de ' + periodo + '.'); return; }
       var vinculadas = datos.documentos.filter(d => d.numero && d.control).length;
       mostrar(periodo + ' · ' + datos.documentos.length + ' operaciones · ' + vinculadas + ' con factura vinculada · ' +
-        (datos.documentos.length - vinculadas) + ' pendientes de vincular. Emisión en lote deshabilitada.');
+        (datos.documentos.length - vinculadas) + ' pendientes de vincular.');
       return;
     }
     var doc = buscarOperacion(q,datos ? datos.documentos : []);
@@ -316,21 +317,155 @@ var EnsayoImprenta18 = (function(){
     await consultaDocumento(accion || 'estado',numero,doc,mostrar);
   }
 
+  function repintarControles(){
+    var el = document.getElementById('imp18-controles');
+    if(el) el.innerHTML = controlesFiscal();
+  }
+
+  function cargarModo(){
+    if(typeof document === 'undefined' || modoFiscal || leyendoModo || !isAdminUser()) return;
+    leyendoModo = true;
+    llamar('modo').then(function(m){ modoFiscal = m; repintarControles(); })
+      .catch(function(e){ salida(CV18UI.periodoActual())(e.message); })
+      .finally(function(){ leyendoModo = false; });
+  }
+
+  async function cambiarAmbiente(){
+    if(!modoFiscal || ocupada || !isAdminUser()) return;
+    var prod = modoFiscal.ambiente === 'produccion', confirmacion = '', inicial = '';
+    if(prod){
+      if(!confirm('¿Volver a pruebas en PAGASI 18?')) return;
+    } else {
+      confirmacion = String(prompt('PASAR A PRODUCCIÓN · PAGASI 18\n\nLas facturas que envíes después serán fiscales. Para habilitar este ambiente, escribe PRODUCCION:', '') || '').trim().toUpperCase();
+      if(confirmacion !== 'PRODUCCION') return;
+      inicial = prompt('Si HKA aún no tiene facturas emitidas, indica el primer número digital autorizado para PAGASI 18. Déjalo vacío si HKA ya confirmó una factura previa.', modoFiscal.inicial || '');
+      if(inicial === null) return;
+      inicial = inicial.trim();
+      if(inicial && !normalizarNumero(inicial)){ salida(CV18UI.periodoActual())('Escribe un número fiscal válido.'); return; }
+    }
+    var mostrar = salida(CV18UI.periodoActual());
+    ocupada = true;
+    try{
+      modoFiscal = await llamar('cambiarAmbiente',{ambiente:prod ? 'demo' : 'produccion',confirmacion:confirmacion,inicial:inicial});
+      repintarControles();
+      mostrar(prod ? 'Imprenta de PAGASI 18 en pruebas.' : 'Producción activa · siguiente factura confirmada: ' + modoFiscal.siguiente);
+    }catch(e){ mostrar(e.message); }
+    finally{ ocupada = false; }
+  }
+
+  function prepararFiscal(fila, hoy, fuente){
+    var pago = fuente.pagos.get(String(fila.id)), credito = fuente.creditos.get(String(fila.cred));
+    if(!pago || !credito) throw new Error('Falta el pago o el crédito de la operación.');
+    if(fila.fechaEmision < imprentaPrimeraFecha(hoy) || fila.fechaEmision > hoy)
+      throw new Error('La fecha de emisión guardada (' + fila.fechaEmision + ') está fuera de la ventana. Revisa el precierre con el contador.');
+    var cliente = _qbClienteDe(credito,fuente.clientes).ficha;
+    var d = Object.assign({},fila,{pagoId:fila.id,fecha:fila.fechaCobro,numero:'0000000001'});
+    var modelo = ModeloFiscalImprenta18.documento({d:d,pago:pago,ficha:cliente,nombreCredito:credito.cli,tasa:fila.tasa,
+      esBs:ModeloFiscalImprenta18.esBs(pago,fuente.cuentas),fechaEmision:fila.fechaEmision,lineasEnBs:true,correoRespaldo:correoRespaldo});
+    if(!modelo.documento || modelo.avisos.length) throw new Error(modelo.avisos.join(' · ') || 'El documento no está listo.');
+    var r = modelo.resumen, centavos = function(v){ return Math.round(Number(v) * 100); };
+    if(centavos(r.bs) !== centavos(fila.total) || centavos(r.gravadoBs) !== centavos(fila.base) ||
+        centavos(r.exentoBs) !== centavos(fila.exento) || centavos(r.ivaBs) !== centavos(fila.iva) ||
+        centavos(r.igtfBs) !== centavos(fila.igtf)) throw new Error('El documento de HKA difiere de los importes del precierre al redondear.');
+    return modelo.documento;
+  }
+
+  async function prepararLote(tipo){
+    if(ocupada || !isAdminUser()) return;
+    var periodo = CV18UI.periodoActual(), mostrar = salida(periodo), hoy = hoyCaracas();
+    var q = (document.getElementById('imp18-nro') || {}).value;
+    ocupada = true;
+    try{
+      mostrar('Verificando el precierre guardado…');
+      var guardado = await DB.getPrecierreVentas18(periodo);
+      if(!guardado || guardado.cabecera.estado !== 'precierre') throw new Error('Selecciona un mes con precierre guardado y operaciones pendientes.');
+      var pendientes = guardado.datos.documentos.filter(d => !d.numero && !d.control);
+      if(!pendientes.length) throw new Error('El mes no tiene facturas pendientes.');
+      var seleccion = pendientes;
+      if(tipo === 'una'){
+        var fila = buscarOperacion(q, pendientes);
+        if(!fila) throw new Error('Escribe el ID de una operación pendiente de este mes.');
+        seleccion = [fila];
+      } else if(tipo === 'lote') {
+        var entrada = prompt(pendientes.length + ' facturas pendientes del precierre. ¿Cuántas deseas emitir en orden? Máximo 200.', Math.min(20,pendientes.length));
+        if(entrada === null) return;
+        var cantidad = Number(entrada);
+        if(!Number.isInteger(cantidad) || cantidad < 1 || cantidad > Math.min(200,pendientes.length))
+          throw new Error('Indica una cantidad válida para el lote.');
+        seleccion = pendientes.slice(0,cantidad);
+      }
+      var fuente = {
+        pagos:new Map((S.pagos || []).map(p => [String(p.id),p])),
+        creditos:new Map((S.creds || []).map(c => [String(c.id),c])),
+        clientes:_qbIndiceClientes(S.clientes || []), cuentas:typeof _cuentasBanc !== 'undefined' ? _cuentasBanc : []
+      };
+      var fallas = new Map(), preparados = [];
+      seleccion.forEach(function(fila){
+        try{ preparados.push({fila:fila, documento:prepararFiscal(fila,hoy,fuente)}); }
+        catch(e){
+          var estado = fallas.get(e.message) || {cantidad:0, primera:fila.id};
+          estado.cantidad++; fallas.set(e.message, estado);
+        }
+      });
+      var resumen = preparados.length + ' de ' + seleccion.length + ' documentos listos. ';
+      if(fallas.size){
+        mostrar(resumen + Array.from(fallas, ([error,d]) => d.cantidad + ' · ' + error + ' Primera operación: ' + d.primera).join(' · '));
+        return;
+      }
+      if(tipo === 'ensayo'){ mostrar(resumen + 'Ensayo terminado.'); return; }
+      if(!modoFiscal || modoFiscal.ambiente !== 'produccion') throw new Error('Primero pasa la Imprenta a Producción.');
+      if(!confirm('EMISIÓN REAL · PAGASI 18\n\nSe enviarán ' + preparados.length + ' facturas del precierre ' + periodo
+          + ' a The Factory HKA con sus fechas e importes guardados. Cada factura tendrá número fiscal y control. ¿Emitir?')) return;
+      var completadas = 0;
+      for(var actual of preparados){
+        var id = actual.fila.id;
+        mostrar('Emitiendo ' + (completadas+1) + ' de ' + preparados.length + ' · ' + id + '…');
+        try{
+          var recibo = await llamar('emitir',{periodo:periodo, revision:guardado.cabecera.revision, operacion:id, documento:actual.documento});
+          if(recibo.operacion !== id || !normalizarNumero(String(recibo.numero)) || !recibo.control) throw new Error('Se recibió un resultado fiscal inesperado.');
+          await DB.vincularFacturaVentas18(periodo,id,String(recibo.numero),recibo.control);
+          completadas++;
+        }catch(e){ throw new Error('Lote detenido en ' + id + '. ' + completadas + ' facturas vinculadas. ' + e.message); }
+      }
+      mostrar('Emisión terminada · ' + completadas + ' facturas confirmadas y vinculadas.');
+    }catch(e){ mostrar(e.message); }
+    finally{
+      ocupada = false;
+      if(tipo !== 'ensayo') CV18.leer(periodo,true);
+    }
+  }
+
+  function controlesFiscal(){
+    if(!isAdminUser()) return '';
+    var prod = modoFiscal && modoFiscal.ambiente === 'produccion';
+    return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">'
+      + '<span class="bdg ' + (prod ? 'b-r">PRODUCCIÓN · facturas reales' : 'b-a">Ambiente de pruebas') + '</span>'
+      + (modoFiscal ? '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.cambiarAmbiente()">' + (prod ? 'Volver a pruebas' : 'Pasar a PRODUCCIÓN') + '</button>' : '')
+      + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
+      + '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.conexion()">Probar conexión</button>'
+      + '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.prepararLote(&quot;ensayo&quot;)">Ensayo: totales del mes</button>'
+      + '<button class="btn btn-p btn-sm" onclick="EnsayoImprenta18.prepararLote(&quot;una&quot;)"' + (prod ? '' : ' disabled') + '>Emitir esta factura</button>'
+      + '<button class="btn btn-p btn-sm" onclick="EnsayoImprenta18.prepararLote(&quot;lote&quot;)"' + (prod ? '' : ' disabled') + '>Emitir pendientes en lote</button>'
+      + '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado(null,&quot;pdf&quot;)">PDF oficial</button></div>';
+  }
+
   function renderizar(){
     var periodo = CV18UI.periodoActual(), admin = isAdminUser();
+    cargarModo();
     return '<section class="card" data-noi18n style="margin-bottom:14px"><div class="ch"><div><div class="ct">Imprenta · PAGASI 18</div>' +
-      '<div class="cs">The Factory HKA</div></div><span class="bdg b-a">Emisión en lote deshabilitada</span></div>' +
-      '<p>Prepara o consulta el precierre del mes abajo. Una vez emitida la factura en The Factory HKA, administración registra su número fiscal y de control con «Vincular factura ya emitida».</p>' +
-      '<label for="imp18-nro">ID de cobro o número fiscal emitido</label><input class="fi" id="imp18-nro">' +
+      '<div class="cs">Facturación fiscal · The Factory HKA</div></div></div>' +
+      '<p>La emisión usa el precierre guardado de PAGASI 18. HKA asigna el control y la factura queda vinculada a la operación del Libro de ventas y QuickBooks.</p>' +
+      '<label for="imp18-nro">N° de factura o ID del cobro</label><input class="fi" id="imp18-nro">' +
+      (admin ? '<label for="imp18-correo">Correo para clientes sin correo</label><input class="fi" type="email" id="imp18-correo" value="' + esc(correoRespaldo) +
+        '" onchange="EnsayoImprenta18.correo(this.value)"><div id="imp18-controles">' + controlesFiscal() + '</div>' : '') +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
       '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado()">Consultar estado</button>' +
-      '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado(&quot;&quot;)">Ver estado del lote</button>' +
-      (admin ? '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.conexion()">Probar conexión</button>' +
-        '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado(null,&quot;pdf&quot;)">PDF oficial</button>' : '') +
-      '</div><p id="imp18-salida" data-periodo="' + esc(periodo) + '" role="status"></p></section>' + CV18UI.panel(periodo);
+      '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado(&quot;&quot;)">Ver estado del lote</button></div>' +
+      '<p id="imp18-salida" data-periodo="' + esc(periodo) + '" role="status"></p></section>' + CV18UI.panel(periodo);
   }
 
   return {calcular:calcular, creditoPorCuota:_qbCreditoPorCuota, documentoGrupo:_qbDocGrupo,
     fechaEmision:imprentaFechaEmision, primeraFecha:imprentaPrimeraFecha, hoy:hoyCaracas,
-    renderizar:renderizar, buscar:buscar, conexion:conexion, estado:estado};
+    renderizar:renderizar, buscar:buscar, conexion:conexion, estado:estado,cambiarAmbiente:cambiarAmbiente,prepararLote:prepararLote,
+    correo:function(v){ correoRespaldo = String(v || '').trim(); }};
 })();

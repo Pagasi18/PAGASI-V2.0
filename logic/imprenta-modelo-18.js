@@ -95,8 +95,8 @@ var ModeloFiscalImprenta18 = (function(){
   // suma exactamente lo cobrado en Bs.
   function imprentaDocumento(o){
     o = o || {};
-    var d = o.d || {}, p = o.pago || {}, tasa = _impR4(o.tasa), avisos = [];
-    if(!(tasa > 1)) return { documento: null, resumen: null, avisos: ['No hay tasa para la fecha de este cobro.'] };
+    var d = o.d || {}, p = o.pago || {}, tasa = _impR4(o.tasa), avisos = [], enBs = o.lineasEnBs === true;
+    if(!(tasa > 1) && !(enBs && o.esBs)) return { documento: null, resumen: null, avisos: ['No hay tasa para la fecha de este cobro.'] };
     // El contador (2-dic-2026): "para efectos de la factura Fiscal el concepto de amortización de financiamiento no se
     // factura… no se genera un ingreso para la empresa, lo que ocurre es la disminución de un cargo diferido que se
     // presenta en el balance; se incluye en QuickBooks pero no se factura fiscalmente". La factura lleva solo los
@@ -105,17 +105,19 @@ var ModeloFiscalImprenta18 = (function(){
     var amortUsd = _impR2((d.lineas || []).filter(function(l){ return l && NO_FACTURA[l.k]; }).reduce(function(a, l){ return a + l.monto; }, 0));
     var lineasUsd = (d.lineas || []).filter(function(l){ return l && l.k !== 'igtf' && !NO_FACTURA[l.k] && Math.abs(l.monto) > 0.004; });
     if(!lineasUsd.length) return { documento: null, resumen: null, avisos: [amortUsd > 0 ? 'Este cobro es solo amortización de capital: no genera factura fiscal.' : 'El cobro no tiene líneas para facturar.'] };
-    var igtfUsd = _impR2((d.lineas || []).filter(function(l){ return l && l.k === 'igtf'; }).reduce(function(a, l){ return a + l.monto; }, 0));
+    var igtfOriginal = _impR2((d.lineas || []).filter(function(l){ return l && l.k === 'igtf'; }).reduce(function(a, l){ return a + l.monto; }, 0));
+    var divisor = enBs && tasa > 1 ? tasa : 1;
+    var igtfUsd = _impR2(igtfOriginal / divisor);
     // dólares (tal como están en el 03/04)
     var exU = 0, grU = 0, ivU = 0;
-    lineasUsd.forEach(function(l){ if(l.iva > 0.004){ grU = _impR2(grU + l.monto); ivU = _impR2(ivU + l.iva); } else exU = _impR2(exU + l.monto); });
+    lineasUsd.forEach(function(l){ if(l.iva > 0.004){ grU = _impR2(grU + l.monto / divisor); ivU = _impR2(ivU + l.iva / divisor); } else exU = _impR2(exU + l.monto / divisor); });
     var conIvaU = _impR2(exU + grU + ivU), totalU = _impR2(conIvaU + igtfUsd);
     // bolívares
     var items = lineasUsd.map(function(l){
-      var grav = l.iva > 0.004, base = _impR2(l.monto * tasa);
+      var grav = l.iva > 0.004, base = _impR2(l.monto * (enBs ? 1 : tasa));
       return { k: l.k, desc: l.desc, grav: grav, usd: l.monto, base: base, iva: grav ? _impR2(base * IMPRENTA_IVA) : 0 };
     });
-    var igtfBs = _impR2(igtfUsd * tasa);
+    var igtfBs = enBs ? igtfOriginal : _impR2(igtfUsd * tasa);
     // La factura ya no es todo el cobro (falta la amortización), así que no se ajusta contra los bolívares del cobro:
     // su total es la suma de sus líneas.
     var exB = 0, grB = 0, ivB = 0;

@@ -1,0 +1,14 @@
+# Conexión separada del bot existente y de la imprenta de PAGASI 26.
+# Los secretos HKA18_DEMO_USUARIO, HKA18_DEMO_CLAVE, HKA18_PROD_USUARIO y
+# HKA18_PROD_CLAVE se cargan únicamente en este Worker.
+name = "pagasi18-imprenta"
+main = "imprenta-18.mjs"
+compatibility_date = "2026-01-01"
+
+[[durable_objects.bindings]]
+name = "IMPRENTA18"
+class_name = "Imprenta18"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Imprenta18"]

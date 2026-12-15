@@ -528,8 +528,8 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
   vista.isAdminUser = () => true;
   vista.CV18UI = {periodoActual:()=> '2026-11',panel:p=> '<div>Precierre ' + p + '</div>'};
   const html = vista.EnsayoImprenta18.renderizar();
-  ok('imprenta 18: usa el precierre del mes seleccionado y muestra el motivo por el que no hay envío',
-    ['Precierre 2026-11','Emisión en lote deshabilitada','Ver estado del lote','Consultar estado','Vincular factura ya emitida'].every(s=>html.includes(s)));
+  ok('imprenta 18: usa el precierre del mes seleccionado y ofrece el flujo de revisión y emisión',
+    ['Precierre 2026-11','Ensayo: totales del mes','Emitir pendientes en lote','Ver estado del lote','Consultar estado','Precierre'].every(s=>html.includes(s)));
   vista.isAdminUser = () => false;
   const lector = vista.EnsayoImprenta18.renderizar();
   ok('imprenta 18: el lector puede consultar el estado local y los controles de conexión son de administración',
