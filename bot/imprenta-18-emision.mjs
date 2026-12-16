@@ -226,6 +226,10 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       controlAnterior = consecutivoControl(controlHka || controlLocal);
       if (!controlAnterior) throw new Error('Falta el control de la factura anterior ' + previa + '.');
     }
+    return validarControl(numero, controlAnterior, rangos);
+  }
+
+  async function validarControl(numero, controlAnterior, rangos) {
     if (await leer('numeracionVentas18/' + numero)) throw new Error('Ese número fiscal ya está vinculado en PAGASI 18.');
     const control = controlAnterior + 1;
     const rango = rangosActivos(rangos).find(r => Number(r.desde) <= control && control <= Number(r.hasta));
@@ -233,12 +237,38 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
     return { numero, hasta: Number(rango.hasta), control, disponibles: Number(rango.hasta) - controlAnterior };
   }
 
+  async function siguienteOctubre(esperada, ultima) {
+    const controlAnterior = consecutivoControl(ultima?.control);
+    if (!controlAnterior || ultima.numero !== numeroFiscal(esperada - 1)) {
+      return comprobarSecuencia(PRIMERA, esperada);
+    }
+    // El recibo confirmado fija el correlativo siguiente, igual que en el lote de 26.
+    // Verifica el número exacto antes de enviarlo y comprueba el rango de controles.
+    const numero = numeroFiscal(esperada);
+    const [estado, rangos] = await Promise.all([
+      hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: numero }),
+      hka('/api/ConsultaNumeraciones', {})
+    ]);
+    if (!ausenteEnHka(estado)) {
+      if (String(estado.respuesta?.codigo) === '200' && detalleHka(estado).numeroControl) {
+        throw new Error('La factura ' + numero + ' ya existe en HKA. Concilia su operación antes de continuar.');
+      }
+      throw errorTemporal('HKA no confirmó que la factura ' + numero + ' esté disponible.');
+    }
+    if (String(rangos.respuesta?.codigo) !== '200' || (rangos.http && rangos.http !== 200) ||
+        !Array.isArray(detalleHka(rangos).numeraciones)) {
+      throw errorTemporal('HKA no confirmó los rangos de control en este momento.');
+    }
+    return validarControl(numero, controlAnterior, rangos);
+  }
+
   async function verificarPendiente(intento) {
     const estado = await hka('/api/EstadoDocumento', { ...consulta, numeroDocumento: intento.numero });
     if (confirmadoEnHka(estado, intento, true)) return String(detalleHka(estado).numeroControl);
     if (ausenteEnHka(estado) && !intento.noReenviar) return '';
     const mensaje = 'HKA no confirmó la factura ' + intento.numero + ' para la misma operación. No se reenvió.';
-    if (estado.http >= 500 || ['204','500'].includes(String(estado.respuesta?.codigo))) throw errorTemporal(mensaje);
+    if ([408, 429].includes(estado.http) || estado.http >= 500 ||
+        ['', '204', '429', '500', '503'].includes(String(estado.respuesta?.codigo ?? ''))) throw errorTemporal(mensaje);
     throw new Error(mensaje);
   }
 
@@ -314,10 +344,9 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       if (!fiscalValido(factura, original, hoy())) {
         throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
       }
-      // El correlativo se pide a la cuenta de PAGASI 18, incluso si hubo una emisión fuera de este panel.
-      const { numero } = await comprobarSecuencia(octubre ? PRIMERA : modo.inicial, octubre ? PRIMERA + numeradas : null);
-      if (original.fechaEmision < fechaMinima(hoy())) throw new Error('La fecha de emisión venció durante la consulta del correlativo.');
       const ultimoRegistrado = await storage.get('ultimaEmitida');
+      const { numero } = octubre ? await siguienteOctubre(PRIMERA + numeradas, ultimoRegistrado) :
+        await comprobarSecuencia(modo.inicial);
       if (ultimoRegistrado && (numero <= ultimoRegistrado.numero || original.fechaEmision < ultimoRegistrado.fecha)) {
         throw new Error('La fecha o el correlativo quedan antes de la última factura registrada en PAGASI 18.');
       }
@@ -330,6 +359,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       if (pendiente?.correoRechazado) intento.correoRechazado = true;
       intento.conRespaldo = factura.Encabezado.Comprador.Correo[0] === CORREO_RESPALDO;
       intento.revisarDesde = Date.now() + 30000;
+      if (original.fechaEmision < fechaMinima(hoy())) throw new Error('La fecha de emisión venció durante la consulta del correlativo.');
       await storage.put('pendiente', intento);
       const resultado = await hka('/api/Emision', { documentoElectronico: factura }).catch(() => ({}));
       const codigo = String(resultado.respuesta?.codigo || resultado.http || '');

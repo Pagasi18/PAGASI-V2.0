@@ -37,22 +37,24 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
       const leer=async k=>k.endsWith('/partes/2-0')?parte:k==='precierresVentas18/'+periodo?{...cab}:recibos.get(k);
       const envios=[],esperas=[],preguntas=[],enlaces=[],destinos=[];
       const ficha = Object.freeze({cedula:'12345678',nombre:'Prueba',email:caso==='lote'?'cliente.@ejemplo.com':'cliente+1@ejemplo.com'});
-      let ultimo=inicio-1, lecturas667=0;
+      let ultimo=inicio-1, lecturas667=0, ultimos=0;
       const pausas=[];
       const hka=async(ruta,d)=>{
         const res=(codigo,otros={})=>({http:200,respuesta:{codigo,...otros}});
         if(ruta.endsWith('UltimoDocumento')){
-          if(ultimo===666){
-            lecturas667++;
-            if(caso==='intermitente' && lecturas667===1 || caso==='sinLectura')return res(203);
-            if(caso==='desfase')return res(200,{numeroDocumento:667});
-          }
+          ultimos++;
+          if(caso==='intermitente' && ultimo>=inicio) return {http:200,respuesta:null};
           return res(200,{numeroDocumento:ultimo});
         }
         if(ruta.endsWith('ConsultaNumeraciones') && caso==='intermitente' && ultimo===666 && lecturas667===2)
           return {http:429,respuesta:null};
         if(ruta.endsWith('ConsultaNumeraciones'))return res(200,{numeraciones:[{estado:'True',tipoDocumento:'TODOS',serie:'NO APLICA',desde:1,hasta:1200}]});
         if(ruta.endsWith('EstadoDocumento')){
+          if(Number(d.numeroDocumento)===667 && ultimo===666){
+            lecturas667++;
+            if(caso==='intermitente' && lecturas667===1 || caso==='sinLectura')return {http:200,respuesta:null};
+            if(caso==='desfase')return res(200,{estado:{numeroDocumento:667,numeroControl:'00-83',transaccionId:'OTRA'}});
+          }
           if(caso==='incierto')return res(203,{mensaje:'Consulta no procesada'});
           if(caso==='ajena'||caso==='emitida')return res(200,{estado:{numeroDocumento:inicio,numeroControl:'00-81',transaccionId:caso==='ajena'?'OTRA':intento.transaccion}});
           return res(203,{validaciones:['Documento no encontrado en nuestra base de datos']});
@@ -109,7 +111,7 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
       ui.renderizar();
       await new Promise(resolve=>setImmediate(resolve));
       await ui.prepararLote(caso==='sinId'?'una':'lote');
-      return {envios,esperas,pausas,enlaces,secuencia,preguntas,destinos,mensaje:estado.textContent};
+      return {envios,esperas,pausas,ultimos,enlaces,secuencia,preguntas,destinos,mensaje:estado.textContent};
     }
     const lote=await probar('lote');
     assert.equal(lote.enlaces.length,200,lote.mensaje);
@@ -124,16 +126,19 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
     const intermitente=await probar('intermitente');
     assert.deepEqual(intermitente.envios,lote.enlaces);
     assert.deepEqual(intermitente.enlaces,lote.enlaces);
-    assert.deepEqual(intermitente.pausas,[800,2000]);
+    assert.equal(intermitente.ultimos,2);
+    assert.deepEqual(intermitente.esperas,[30000,60000]);
+    assert.deepEqual(intermitente.pausas,[]);
     const sinLectura=await probar('sinLectura');
     assert.deepEqual(sinLectura.envios,[665,666]);
     assert.deepEqual(sinLectura.esperas,[30000,60000,120000]);
-    assert.match(sinLectura.mensaje,/200\/203/);
+    assert.match(sinLectura.mensaje,/no confirmó que la factura 0000000667 esté disponible/);
     const desfase=await probar('desfase');
     assert.deepEqual(desfase.envios,[665,666]);
     assert.deepEqual(desfase.pausas,[]);
     assert.deepEqual(desfase.esperas,[]);
-    console.log('OK 665 a 864 sin duplicados tras dos fallos de lectura en 667, bloqueo por falla persistente o desfase');
+    assert.match(desfase.mensaje,/ya existe en HKA/);
+    console.log('OK 665 a 864 sin consultar UltimoDocumento tras el primer recibo; pausa ante incertidumbre o número ocupado');
     assert.deepEqual((await probar('anterior')).destinos,['pagos@pagasi.io']);
     const sinId=await probar('sinId');
     assert.deepEqual(sinId.enlaces,[665]);
