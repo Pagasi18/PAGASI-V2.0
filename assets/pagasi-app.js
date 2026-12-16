@@ -2663,7 +2663,12 @@ DB.getPrecierreVentas18 = async function(periodo){
   var numeros = await ref.collection('numeros').get({source:'server'});
   numeros.docs.forEach(function(n){
     var d = datos.documentos.find(function(x){ return x.id === n.id; });
-    if(d){ var v = n.data(); d.numero = v.numero; d.control = v.control; }
+    if(d){
+      var v = n.data();
+      d.numero = v.numero;
+      d.control = v.control;
+      if(v.fechaEmision) d.fechaEmision = v.fechaEmision;
+    }
   });
   var verificacion = await ref.get({source:'server'});
   if(!verificacion.exists || verificacion.data().revision !== cab.revision || verificacion.data().numeradas !== cab.numeradas)
@@ -2701,9 +2706,10 @@ DB.guardarPrecierreVentas18 = function(datos, revisionEsperada, motivo){
     partes.forEach(function(p,i){ tx.set(ref.collection('partes').doc(revision + '-' + i),{revision:revision,indice:i,contenido:p}); });
   });
 };
-DB.vincularFacturaVentas18 = async function(periodo, id, numero, control, precierreVerificado){
+DB.vincularFacturaVentas18 = async function(periodo, id, numero, control, precierreVerificado, fechaEmision){
   if(!db) throw new Error('Sin conexión con la base de datos.');
   if(!/^\d{1,10}$/.test(numero) || !(Number(numero) > 0) || !String(control).trim()) throw new Error('Escribe número fiscal y control válidos.');
+  if(fechaEmision && !/^\d{4}-\d{2}-\d{2}$/.test(fechaEmision)) throw new Error('La fecha confirmada por HKA es inválida.');
   var guardado = precierreVerificado || await DB.getPrecierreVentas18(periodo);
   var d = guardado && guardado.datos.periodo === periodo && guardado.datos.documentos.find(function(x){ return x.id === id; });
   if(!d || guardado.cabecera.estado !== 'precierre') throw new Error('No se encontró la operación pendiente.');
@@ -2716,6 +2722,7 @@ DB.vincularFacturaVentas18 = async function(periodo, id, numero, control, precie
     if(ns.exists || us.exists) throw new Error('La operación o el número fiscal ya están vinculados.');
     var v = {periodo:periodo,operacion:id,numero:numero,control:String(control).trim(),revision:hs.data().revision,
       en:firebase.firestore.FieldValue.serverTimestamp(),uid:firebase.auth().currentUser.uid};
+    if(fechaEmision) v.fechaEmision = fechaEmision;
     tx.set(nref,v); tx.set(unico,v);
     var cantidad = (hs.data().numeradas || 0) + 1;
     tx.update(ref,{numeradas:cantidad,ultimaNumerada:id,estado:cantidad === hs.data().totales.documentos ? 'cerrado' : 'precierre'});

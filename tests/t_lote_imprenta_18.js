@@ -19,6 +19,9 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
   Date.now = ()=>ahora;
   try{
     async function probar(caso,inicio=665){
+      const fechaNueva=caso==='fechaLote'||caso==='fechaManipulada';
+      const fechaHoy=fechaNueva||caso==='fechaVencida'?'2026-12-16':'2026-12-15';
+      ahora=Date.parse(fechaHoy+'T20:00:00Z');
       const cab = {estado:'precierre',revision,partes:1,numeradas:inicio-585};
       const vistas = structuredClone(filas);
       const recibos = new Map();
@@ -64,6 +67,7 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         const n=Number(id.NumeroDocumento);
         assert.equal(n,ultimo+1);
         assert.equal(id.TransaccionId,'PAG'+n);
+        assert.equal(id.FechaEmision,fechaNueva?'01/11/2026':'31/10/2026');
         envios.push(n);
         destinos.push(d.documentoElectronico.Encabezado.Comprador.Correo[0]);
         if(caso==='correoHka' && n===inicio && envios.length===1)
@@ -75,17 +79,19 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         ultimo=n;
         return res(200,{resultado:{numeroDocumento:n,numeroControl:'00-'+(n-584),transaccionId:id.TransaccionId}});
       };
-      const app=flujoProduccion18(storage,leer,hka,()=> '2026-12-15',async ms=>pausas.push(ms));
-      let cantidad=['lote','intermitente','sinLectura','desfase'].includes(caso)?200:caso==='correoHka'?2:1, estado={dataset:{periodo}}, secuencia;
+      const app=flujoProduccion18(storage,leer,hka,()=>fechaHoy,async ms=>pausas.push(ms));
+      let cantidad=['lote','intermitente','sinLectura','desfase','fechaLote'].includes(caso)?200:caso==='correoHka'?2:1, estado={dataset:{periodo}}, secuencia;
       const contexto={console,Date:class extends Date{constructor(...a){super(...(a.length?a:[ahora]));}},
-        document:{getElementById:id=>id==='imp18-salida'?estado:null,body:{appendChild(){}},createElement:()=>({
+        document:{getElementById:id=>id==='imp18-salida'?estado:id==='imp18-fecha-lote'&&fechaNueva?{value:'2026-11-01'}:null,body:{appendChild(){}},createElement:()=>({
           style:{},campo:{},querySelector(k){return k==='input'?this.campo:{};},remove(){},
           showModal(){preguntas.push(this.innerHTML);if(this.campo.type==='number')this.campo.value=String(cantidad);
             this.returnValue=caso==='cancelar'&&preguntas.length===2?'':'aceptar';this.onclose();}
         })},isAdminUser:()=>true,_lbFechaVE:x=>x,CV18UI:{periodoActual:()=>periodo,panel:()=>''},CV18:{leer(){}},
         DB:{getPrecierreVentas18:async()=>({cabecera:{...cab},datos:{...snapshot,documentos:vistas}}),
-          getFuenteVentas18:async()=>({filas:[]}),vincularFacturaVentas18:async(p,id,n,c)=>{
+          getFuenteVentas18:async()=>({filas:[]}),vincularFacturaVentas18:async(p,id,n,c,guardado,fechaConfirmada)=>{
             assert.equal(Number(n),585+cab.numeradas);assert.equal(id,'PAG-'+Number(n));assert.ok(c);
+            assert.equal(fechaConfirmada,fechaNueva?'2026-11-01':fecha);
+            assert.equal(vistas[0].fechaEmision,fecha);
             enlaces.push(Number(n));vincular(Number(n));cab.numeradas++;
           }},
         S:{pagos:filas.map(x=>({id:x.id,metodo:'Banco',moneda:'Bs'})),creds:[{id:'C-1',cli:'Prueba'}]},
@@ -95,6 +101,7 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         fetch:async(url,op)=>{
           assert.ok(url.includes('pagasi18-imprenta.'));
           const {accion,datos}=JSON.parse(op.body);
+          if(caso==='fechaManipulada' && accion==='emitir')datos.fechaLote='2026-12-17';
           if(caso==='anterior' && accion!=='modo'){
             const doc=accion==='emitir'?datos.documento.DocumentoElectronico:datos.documentos[0];
             doc.Encabezado.Comprador.Correo=['cliente.@ejemplo.com'];
@@ -138,6 +145,18 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
     assert.deepEqual(desfase.pausas,[]);
     assert.deepEqual(desfase.esperas,[]);
     assert.match(desfase.mensaje,/ya existe en HKA/);
+    const fechaLote=await probar('fechaLote',1479);
+    assert.deepEqual(fechaLote.enlaces,Array.from({length:200},(_,i)=>1479+i),fechaLote.mensaje);
+    assert.deepEqual(fechaLote.envios,fechaLote.enlaces);
+    assert.match(fechaLote.preguntas[1],/2026-11-01/);
+    assert.equal(fechaLote.secuencia.disponibles,306);
+    const fechaVencida=await probar('fechaVencida',1479);
+    assert.deepEqual(fechaVencida.envios,[]);
+    assert.match(fechaVencida.mensaje,/Venció la fecha guardada/);
+    const fechaManipulada=await probar('fechaManipulada',1479);
+    assert.deepEqual(fechaManipulada.envios,[]);
+    assert.match(fechaManipulada.mensaje,/fecha elegida para el lote debe estar entre/);
+    console.log('OK reanuda un precierre parcial con fecha elegida; el servidor rechaza fechas fuera de rango');
     console.log('OK 665 a 864 sin consultar UltimoDocumento tras el primer recibo; pausa ante incertidumbre o número ocupado');
     assert.deepEqual((await probar('anterior')).destinos,['pagos@pagasi.io']);
     const sinId=await probar('sinId');

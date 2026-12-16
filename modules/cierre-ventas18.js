@@ -56,7 +56,8 @@ var CV18UI = (function(){
     if(faltaConciliar) h += '<p role="alert"><span class="bdg b-r">Pendiente de conciliar</span> Esta revisión usa el cálculo anterior. Administración debe conciliarla con el Excel declarado antes de exportar.</p>';
     if(historico && d.fuenteDeclarada.diferenciaRedondeoIVA) h += '<p>Se conserva la precisión original del Excel: el IVA total declarado es ' + monto(t.iva) + '. Sumar el IVA ya redondeado a dos decimales por documento produce una diferencia de ' + monto(d.fuenteDeclarada.diferenciaRedondeoIVA) + ', aceptada previamente por Jesús. No se agrega un ajuste a ninguna factura.</p>';
     if(historico && d.fuenteDeclarada.diferenciaComponentes) h += '<p>El total también conserva la suma con precisión original. Al sumar los componentes ya redondeados se obtiene una diferencia de ' + monto(Math.abs(d.fuenteDeclarada.diferenciaComponentes)) + '.</p>';
-    if(vencidas) h += '<p role="alert"><span class="bdg b-r">Revisar fechas</span> ' + vencidas + ' fechas quedaron fuera de los 45 días. ' + (historico ? 'Administración debe revisar las fechas de emisión; los importes y tasas declarados se conservan.' : 'Se conserva el precierre; administración debe revisar fechas y tasas antes de emitir.') + '</p>';
+    if(vencidas) h += '<p role="alert"><span class="bdg b-r">Fecha vencida</span> ' + vencidas + ' facturas pendientes tienen una fecha fuera de los 45 días. ' +
+      (historico ? 'Elige una fecha de emisión en Imprenta antes de revisar el lote de octubre.' : 'Administración debe revisar las fechas y tasas antes de emitir.') + '</p>';
     var fechaMinima = EnsayoImprenta18.primeraFecha(CV18.hoy());
     if(historico && reg && reg.cabecera.estado === 'precierre' && sinNumero === t.documentos && !reg.cabecera.numeradas && vencidas &&
         isAdminUser() && S.reportesTab === 'imprentaensayo' && fechaMinima.startsWith(periodo + '-')) {

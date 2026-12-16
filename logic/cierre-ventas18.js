@@ -148,7 +148,7 @@ var CV18 = (function(){
     if(!resultado.documentos.length) throw new Error('No hay operaciones facturables en ese período.');
     return resultado;
   }
-  function vencidas(datos){ var min = EnsayoImprenta18.primeraFecha(hoy()); return datos.documentos.filter(function(d){ return d.fechaEmision < min; }).length; }
+  function vencidas(datos){ var min = EnsayoImprenta18.primeraFecha(hoy()); return datos.documentos.filter(function(d){ return !d.numero && !d.control && d.fechaEmision < min; }).length; }
   function reprogramarOctubre(datos, fechaHoy){
     var fecha = EnsayoImprenta18.primeraFecha(fechaHoy);
     if(datos.periodo !== '2026-10' || datos.criterio !== 'excel-declarado' || !fecha.startsWith(datos.periodo + '-'))
