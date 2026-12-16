@@ -101,7 +101,9 @@ async function leerPrecierre(leer, datos) {
 
 function rangosActivos(rangos) {
   if (String(rangos.respuesta?.codigo) !== '200' || (rangos.http && rangos.http !== 200)) return [];
-  return (detalleHka(rangos).numeraciones || []).filter(r =>
+  const lista = detalleHka(rangos).numeraciones;
+  if (!Array.isArray(lista)) return [];
+  return lista.filter(r => r &&
     /^(true|activo)$/i.test(String(r.estado)) && /^(?:todos|factura|01)$/i.test(String(r.tipoDocumento)) &&
     ['', 'no aplica'].includes(String(r.serie || '').trim().toLowerCase()));
 }
@@ -174,13 +176,39 @@ async function conexionHka(env, ambiente, llamar) {
   };
 }
 
-export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
+export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
+    esperar = ms => new Promise(resolve => setTimeout(resolve, ms))) {
   const consulta = { serie: '', tipoDocumento: '01' };
+  // Solo lecturas. Cada intento exige ambas respuestas frescas, sin deducir
+  // el número del precierre ni repetir una emisión por un fallo de consulta.
+  async function leerSecuencia(inicial) {
+    const pausas = [800, 2000];
+    for (let intento = 0; ; intento++) {
+      try {
+        const [ultimo, rangos] = await Promise.all([
+          hka('/api/UltimoDocumento', consulta), hka('/api/ConsultaNumeraciones', {})
+        ]);
+        try {
+          return { ultimo, rangos, numero: siguienteFiscal(ultimo, rangos, inicial) };
+        } catch (error) {
+          const respuestas = [ultimo, rangos];
+          const estado = r => [r.http || '-', String(r.respuesta?.codigo || '').match(/^\d{3}$/)?.[0] || '-'].join('/');
+          const detalle = ' Última factura y rangos (HTTP/HKA): ' + estado(ultimo) + ' y ' + estado(rangos) + '.';
+          const temporal = respuestas.some(r => [408, 429].includes(r.http) || r.http >= 500 ||
+            (!r.http || r.http === 200) && ['', '203', '204', '205', '429', '500', '503'].includes(String(r.respuesta?.codigo ?? '')));
+          const incompleta = respuestas.every(r => (!r.http || r.http === 200) && String(r.respuesta?.codigo) === '200') &&
+            (!detalleHka(ultimo).numeroDocumento || !rangosActivos(rangos).length);
+          if (!temporal && !incompleta) throw new Error(error.message + detalle);
+          throw errorTemporal(error.message + detalle);
+        }
+      } catch (error) {
+        if (!error.reintentar || intento >= pausas.length) throw error;
+        await esperar(pausas[intento]);
+      }
+    }
+  }
   async function comprobarSecuencia(inicial, esperada) {
-    const [ultimo, rangos] = await Promise.all([hka('/api/UltimoDocumento', consulta), hka('/api/ConsultaNumeraciones', {})]);
-    if ([ultimo, rangos].some(r => r.http >= 500 || ['204','500'].includes(String(r.respuesta?.codigo))))
-      throw errorTemporal('HKA no pudo verificar el correlativo en este momento.');
-    const numero = siguienteFiscal(ultimo, rangos, inicial);
+    const { ultimo, rangos, numero } = await leerSecuencia(inicial);
     if (esperada && Number(numero) !== esperada) throw new Error('La secuencia de HKA difiere de la del precierre. Actualiza la lectura.');
     let controlAnterior = 0;
     if (Number(numero) === PRIMERA) {
@@ -288,6 +316,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
       }
       // El correlativo se pide a la cuenta de PAGASI 18, incluso si hubo una emisión fuera de este panel.
       const { numero } = await comprobarSecuencia(octubre ? PRIMERA : modo.inicial, octubre ? PRIMERA + numeradas : null);
+      if (original.fechaEmision < fechaMinima(hoy())) throw new Error('La fecha de emisión venció durante la consulta del correlativo.');
       const ultimoRegistrado = await storage.get('ultimaEmitida');
       if (ultimoRegistrado && (numero <= ultimoRegistrado.numero || original.fechaEmision < ultimoRegistrado.fecha)) {
         throw new Error('La fecha o el correlativo quedan antes de la última factura registrada en PAGASI 18.');

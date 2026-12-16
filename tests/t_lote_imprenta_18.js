@@ -37,10 +37,20 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
       const leer=async k=>k.endsWith('/partes/2-0')?parte:k==='precierresVentas18/'+periodo?{...cab}:recibos.get(k);
       const envios=[],esperas=[],preguntas=[],enlaces=[],destinos=[];
       const ficha = Object.freeze({cedula:'12345678',nombre:'Prueba',email:caso==='lote'?'cliente.@ejemplo.com':'cliente+1@ejemplo.com'});
-      let ultimo=inicio-1;
+      let ultimo=inicio-1, lecturas667=0;
+      const pausas=[];
       const hka=async(ruta,d)=>{
         const res=(codigo,otros={})=>({http:200,respuesta:{codigo,...otros}});
-        if(ruta.endsWith('UltimoDocumento'))return res(200,{numeroDocumento:ultimo});
+        if(ruta.endsWith('UltimoDocumento')){
+          if(ultimo===666){
+            lecturas667++;
+            if(caso==='intermitente' && lecturas667===1 || caso==='sinLectura')return res(203);
+            if(caso==='desfase')return res(200,{numeroDocumento:667});
+          }
+          return res(200,{numeroDocumento:ultimo});
+        }
+        if(ruta.endsWith('ConsultaNumeraciones') && caso==='intermitente' && ultimo===666 && lecturas667===2)
+          return {http:429,respuesta:null};
         if(ruta.endsWith('ConsultaNumeraciones'))return res(200,{numeraciones:[{estado:'True',tipoDocumento:'TODOS',serie:'NO APLICA',desde:1,hasta:1200}]});
         if(ruta.endsWith('EstadoDocumento')){
           if(caso==='incierto')return res(203,{mensaje:'Consulta no procesada'});
@@ -63,8 +73,8 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         ultimo=n;
         return res(200,{resultado:{numeroDocumento:n,numeroControl:'00-'+(n-584),transaccionId:id.TransaccionId}});
       };
-      const app=flujoProduccion18(storage,leer,hka,()=> '2026-12-15');
-      let cantidad=caso==='lote'?200:caso==='correoHka'?2:1, estado={dataset:{periodo}}, secuencia;
+      const app=flujoProduccion18(storage,leer,hka,()=> '2026-12-15',async ms=>pausas.push(ms));
+      let cantidad=['lote','intermitente','sinLectura','desfase'].includes(caso)?200:caso==='correoHka'?2:1, estado={dataset:{periodo}}, secuencia;
       const contexto={console,Date:class extends Date{constructor(...a){super(...(a.length?a:[ahora]));}},
         document:{getElementById:id=>id==='imp18-salida'?estado:null,body:{appendChild(){}},createElement:()=>({
           style:{},campo:{},querySelector(k){return k==='input'?this.campo:{};},remove(){},
@@ -99,7 +109,7 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
       ui.renderizar();
       await new Promise(resolve=>setImmediate(resolve));
       await ui.prepararLote(caso==='sinId'?'una':'lote');
-      return {envios,esperas,enlaces,secuencia,preguntas,destinos,mensaje:estado.textContent};
+      return {envios,esperas,pausas,enlaces,secuencia,preguntas,destinos,mensaje:estado.textContent};
     }
     const lote=await probar('lote');
     assert.equal(lote.enlaces.length,200,lote.mensaje);
@@ -111,6 +121,19 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
     assert.match(lote.preguntas[1],/665 a la 864/);
     assert.ok(lote.destinos.every(x=>x==='pagos@pagasi.io'));
     assert.equal(lote.secuencia.primeraConRespaldo,true);
+    const intermitente=await probar('intermitente');
+    assert.deepEqual(intermitente.envios,lote.enlaces);
+    assert.deepEqual(intermitente.enlaces,lote.enlaces);
+    assert.deepEqual(intermitente.pausas,[800,2000]);
+    const sinLectura=await probar('sinLectura');
+    assert.deepEqual(sinLectura.envios,[665,666]);
+    assert.deepEqual(sinLectura.esperas,[30000,60000,120000]);
+    assert.match(sinLectura.mensaje,/200\/203/);
+    const desfase=await probar('desfase');
+    assert.deepEqual(desfase.envios,[665,666]);
+    assert.deepEqual(desfase.pausas,[]);
+    assert.deepEqual(desfase.esperas,[]);
+    console.log('OK 665 a 864 sin duplicados tras dos fallos de lectura en 667, bloqueo por falla persistente o desfase');
     assert.deepEqual((await probar('anterior')).destinos,['pagos@pagasi.io']);
     const sinId=await probar('sinId');
     assert.deepEqual(sinId.enlaces,[665]);
