@@ -477,8 +477,16 @@ var EnsayoImprenta18 = (function(){
       if(!pendientes.length) throw new Error('El mes no tiene facturas pendientes.');
       var seleccion = pendientes;
       if(tipo === 'una'){
-        var fila = buscarOperacion(q, pendientes);
-        if(!fila) throw new Error('Escribe el ID de una operación pendiente de este mes.');
+        var siguiente = PRIMERA + (guardado.cabecera.numeradas || 0);
+        var fila = !String(q || '').trim() || (periodo === MES && Number(q) === siguiente) ?
+          pendientes[0] : buscarOperacion(q, pendientes);
+        if(!fila || (periodo === MES && fila !== pendientes[0])){
+          var encontrada = buscarOperacion(q,guardado.datos.documentos);
+          var detalle = encontrada && encontrada.numero ? 'Ya está vinculada a la factura ' + encontrada.numero + '. ' :
+            'La referencia no corresponde a la siguiente operación pendiente. ';
+          throw new Error(detalle + 'Borra el campo de búsqueda para emitir la siguiente' +
+            (periodo === MES ? ' (' + siguiente + ')' : '') + ' o usa «Emitir pendientes en lote».');
+        }
         seleccion = [fila];
       } else if(tipo === 'lote') {
         // La cantidad se pide antes de preparar el lote. Un error posterior al corte no impide emitirlo.
@@ -508,7 +516,7 @@ var EnsayoImprenta18 = (function(){
           estado.cantidad++; fallas.set(e.message, estado);
         }
       });
-      var resumen = preparados.length + ' de ' + seleccion.length + ' documentos listos. ';
+      var resumen = preparados.length + ' de ' + seleccion.length + ' documentos preparados en PAGASI. ';
       if(fallas.size){
         mostrar(resumen + Array.from(fallas, ([error,d]) => d.cantidad + ' · ' + error + ' Primera operación: ' + d.primera).join(' · '));
         return;
@@ -520,6 +528,8 @@ var EnsayoImprenta18 = (function(){
           documentos:preparados.map(x=>x.documento.DocumentoElectronico)});
         if(secuencia.validadas !== preparados.length) throw new Error('El servidor no confirmó el lote completo.');
         resumen += 'Siguiente factura ' + secuencia.numero + '. ';
+        if(secuencia.conRespaldo) resumen += secuencia.conRespaldo + ' con destino a pagos@pagasi.io' +
+          (secuencia.primeraConRespaldo ? ' (incluida la ' + Number(secuencia.numero) + ')' : '') + '. ';
         if(secuencia.vincular) resumen += 'La primera ya se emitió. Se recuperará su control sin reenviarla. ';
         else {
           if(!Number.isSafeInteger(secuencia.disponibles) || secuencia.disponibles < 1) throw new Error('No se pudo confirmar el rango de controles.');
@@ -594,8 +604,9 @@ var EnsayoImprenta18 = (function(){
     return '<section class="card" data-noi18n style="margin-bottom:14px"><div class="ch"><div><div class="ct">Imprenta · PAGASI 18</div>' +
       '<div class="cs">Facturación fiscal · The Factory HKA</div></div></div>' +
       '<p>La emisión usa el precierre guardado de PAGASI 18. HKA asigna el control y la factura queda vinculada a la operación del Libro de ventas y QuickBooks.</p>' +
-      '<label for="imp18-nro">N° de factura o ID del cobro</label><input class="fi" id="imp18-nro">' +
-      (admin ? '<label for="imp18-correo">Correo para clientes sin correo</label><input class="fi" type="email" id="imp18-correo" value="' + esc(correoRespaldo) +
+      '<label for="imp18-nro">N° de factura o ID del cobro (opcional)</label><input class="fi" id="imp18-nro" placeholder="Para emitir la siguiente factura, deja este campo vacío">' +
+      (admin ? '<p class="cs">Para emitir en grupo, pulsa «Emitir pendientes en lote». No necesitas escribir ningún ID.</p>' +
+        '<label for="imp18-correo">Correo de respaldo para clientes sin correo válido</label><input class="fi" type="email" id="imp18-correo" value="' + esc(correoRespaldo) +
         '" onchange="EnsayoImprenta18.correo(this.value)"><div id="imp18-controles">' + controlesFiscal() + '</div>' : '') +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
       '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado()">Consultar estado</button>' +

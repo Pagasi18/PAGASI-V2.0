@@ -35,7 +35,8 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         ['ultimaEmitida',{numero:String(inicio-1).padStart(10,'0'),fecha}]]);
       const storage={get:async k=>datos.get(k),put:async(k,v)=>datos.set(k,v),delete:async k=>datos.delete(k),transaction:f=>f(storage)};
       const leer=async k=>k.endsWith('/partes/2-0')?parte:k==='precierresVentas18/'+periodo?{...cab}:recibos.get(k);
-      const envios=[],esperas=[],preguntas=[],enlaces=[];
+      const envios=[],esperas=[],preguntas=[],enlaces=[],destinos=[];
+      const ficha = Object.freeze({cedula:'12345678',nombre:'Prueba',email:caso==='lote'?'cliente.@ejemplo.com':'cliente+1@ejemplo.com'});
       let ultimo=inicio-1;
       const hka=async(ruta,d)=>{
         const res=(codigo,otros={})=>({http:200,respuesta:{codigo,...otros}});
@@ -52,6 +53,10 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         assert.equal(n,ultimo+1);
         assert.equal(id.TransaccionId,'PAG'+n);
         envios.push(n);
+        destinos.push(d.documentoElectronico.Encabezado.Comprador.Correo[0]);
+        if(caso==='correoHka' && n===inicio && envios.length===1)
+          return res(203,{validaciones:['El campo no contiene algún correo válido']});
+        if(caso==='mixto')return res(203,{validaciones:['Correo inválido','Otro error fiscal']});
         if(caso==='duplicado')return res(201);
         if(caso==='rechazo')return res(400,{validaciones:['Dato obligatorio']});
         if(caso==='lote' && envios.length<4)return res(envios.length===2?500:204);
@@ -59,7 +64,7 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
         return res(200,{resultado:{numeroDocumento:n,numeroControl:'00-'+(n-584),transaccionId:id.TransaccionId}});
       };
       const app=flujoProduccion18(storage,leer,hka,()=> '2026-12-15');
-      let cantidad=caso==='lote'?200:1, estado={dataset:{periodo}}, secuencia;
+      let cantidad=caso==='lote'?200:caso==='correoHka'?2:1, estado={dataset:{periodo}}, secuencia;
       const contexto={console,Date:class extends Date{constructor(...a){super(...(a.length?a:[ahora]));}},
         document:{getElementById:id=>id==='imp18-salida'?estado:null,body:{appendChild(){}},createElement:()=>({
           style:{},campo:{},querySelector(k){return k==='input'?this.campo:{};},remove(){},
@@ -72,12 +77,16 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
             enlaces.push(Number(n));vincular(Number(n));cab.numeradas++;
           }},
         S:{pagos:filas.map(x=>({id:x.id,metodo:'Banco',moneda:'Bs'})),creds:[{id:'C-1',cli:'Prueba'}]},
-        _qbIndiceClientes:()=>({}),_qbClienteDe:()=>({ficha:{cedula:'12345678',nombre:'Prueba'}}),
+        _qbIndiceClientes:()=>({}),_qbClienteDe:()=>({ficha}),
         firebase:{auth:()=>({currentUser:{getIdToken:async()=>'simulado'}})},
         setTimeout:(f,ms)=>{esperas.push(ms);ahora+=ms;f();},
         fetch:async(url,op)=>{
           assert.ok(url.includes('pagasi18-imprenta.'));
           const {accion,datos}=JSON.parse(op.body);
+          if(caso==='anterior' && accion!=='modo'){
+            const doc=accion==='emitir'?datos.documento.DocumentoElectronico:datos.documentos[0];
+            doc.Encabezado.Comprador.Correo=['cliente.@ejemplo.com'];
+          }
           try{
             const respuesta=accion==='modo'?{ambiente:'produccion'}:accion==='revisarOctubre'?
               (secuencia=await app.revisarOctubre(datos)):await app.emitir(datos);
@@ -89,8 +98,8 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
       const ui=contexto.EnsayoImprenta18;
       ui.renderizar();
       await new Promise(resolve=>setImmediate(resolve));
-      await ui.prepararLote('lote');
-      return {envios,esperas,enlaces,secuencia,preguntas,mensaje:estado.textContent};
+      await ui.prepararLote(caso==='sinId'?'una':'lote');
+      return {envios,esperas,enlaces,secuencia,preguntas,destinos,mensaje:estado.textContent};
     }
     const lote=await probar('lote');
     assert.equal(lote.enlaces.length,200,lote.mensaje);
@@ -100,6 +109,20 @@ const fuente = archivo => fs.readFileSync(path.join(__dirname,'..','logic',archi
     assert.deepEqual(lote.enlaces,Array.from({length:200},(_,i)=>665+i));
     assert.equal(lote.preguntas.length,2);
     assert.match(lote.preguntas[1],/665 a la 864/);
+    assert.ok(lote.destinos.every(x=>x==='pagos@pagasi.io'));
+    assert.equal(lote.secuencia.primeraConRespaldo,true);
+    assert.deepEqual((await probar('anterior')).destinos,['pagos@pagasi.io']);
+    const sinId=await probar('sinId');
+    assert.deepEqual(sinId.enlaces,[665]);
+    assert.deepEqual(sinId.destinos,['cliente+1@ejemplo.com']);
+    const recuperado=await probar('correoHka');
+    assert.deepEqual(recuperado.destinos,['cliente+1@ejemplo.com','pagos@pagasi.io','cliente+1@ejemplo.com']);
+    assert.deepEqual(recuperado.enlaces,[665,666]);
+    assert.deepEqual((await probar('mixto')).envios,[665]);
+    const {correoValido}=require('../logic/imprenta-modelo-18.js');
+    for(const x of ['a.@ejemplo.com','.a@ejemplo.com','a..b@ejemplo.com','a@-b.com','a@b..com','a@b.c','a@b.com,otro@b.com','a@b.com.','a @b.com'])
+      assert.equal(correoValido(x),false,x);
+    console.log('OK correo con punto final, respaldo, pestaña anterior, rechazo específico de correo y siguiente sin ID');
     const limite=await probar('normal',1201);
     assert.deepEqual(limite.enlaces,[1201],limite.mensaje);
     assert.equal(limite.secuencia.disponibles,584);

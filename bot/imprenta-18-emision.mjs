@@ -1,5 +1,24 @@
 // Emisión manual de las operaciones que ya están guardadas en el precierre de PAGASI 18.
 import Declarado from '../logic/ventas18-declarado.js';
+import Modelo from '../logic/imprenta-modelo-18.js';
+const CORREO_RESPALDO = 'pagos@pagasi.io';
+
+// También cubre pestañas abiertas antes de actualizar la validación. Solo cambia
+// el destinatario del documento en tránsito, nunca el cliente ni el precierre.
+function prepararCorreo(factura, usarRespaldo = false) {
+  const comprador = factura?.Encabezado?.Comprador;
+  if (!comprador) return;
+  const correos = comprador.Correo;
+  if (correos != null && (!Array.isArray(correos) || correos.length > 1)) return;
+  if (usarRespaldo || !Modelo.correoValido(correos?.[0])) comprador.Correo = [CORREO_RESPALDO];
+}
+
+function rechazoSoloCorreo(resultado) {
+  const validaciones = resultado.respuesta?.validaciones;
+  return resultado.http === 200 && String(resultado.respuesta?.codigo) === '203' &&
+    Array.isArray(validaciones) && validaciones.length > 0 && validaciones.every(v =>
+      typeof v === 'string' && /correo (?:electr[oó]nico )?(?:inv[aá]lido|no v[aá]lido|v[aá]lido)/i.test(v));
+}
 const fechaValida = /^\d{4}-(0[1-9]|1[0-2])-([012]\d|3[01])$/;
 const periodoValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 const idValido = /^[\w-]{1,128}$/;
@@ -23,7 +42,7 @@ function diferenciaFiscal(factura, operacion, hoy) {
       id.FechaEmision !== operacion.fechaEmision.split('-').reverse().join('/') || id.FechaVencimiento !== id.FechaEmision) return 'fecha de emisión';
   if (id.TransaccionId !== operacion.id.replace(/[^a-z0-9]/gi, '').slice(0, 50)) return 'identificador de la operación';
   if (!comprador?.NumeroIdentificacion || !Array.isArray(comprador.Correo) || comprador.Correo.length !== 1 ||
-      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(comprador.Correo[0])) return 'identificación o correo';
+      !Modelo.correoValido(comprador.Correo[0])) return 'identificación o correo';
   if (operacion.rif) {
     const rif = String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion;
     const guardado = String(operacion.rif).replace(/[.\s-]/g, '').toUpperCase();
@@ -203,6 +222,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
     const diferencias = new Map();
     for (const [i, factura] of datos.documentos.entries()) {
       const fila = documentos[numeradas + i];
+      prepararCorreo(factura);
       const motivo = !fila || fila.numero || fila.control ? 'numeración' : diferenciaFiscal(factura, Declarado.fiscal(fila), fecha);
       if (motivo) {
         const grupo = diferencias.get(motivo) || { primera: fila?.id || i + 1, cantidad: 0 };
@@ -225,9 +245,12 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
       // Un corte entre HKA y el libro no debe impedir recuperar el recibo en el próximo lote.
       if (control) return { numero: intento.numero, vincular: true, validadas: datos.documentos.length };
       recuperar = true;
+      if (intento.correoRechazado) prepararCorreo(datos.documentos[0], true);
     }
     const secuencia = await comprobarSecuencia(PRIMERA, PRIMERA + numeradas);
-    return { ...secuencia, recuperar, validadas: datos.documentos.length };
+    const respaldo = datos.documentos.map(f => f.Encabezado.Comprador.Correo[0] === CORREO_RESPALDO);
+    return { ...secuencia, recuperar, validadas: datos.documentos.length,
+      conRespaldo: respaldo.filter(Boolean).length, primeraConRespaldo: respaldo[0] };
   }
 
   async function emitir(datos) {
@@ -259,6 +282,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
         throw new Error('Selecciona la siguiente operación pendiente del precierre.');
       const original = octubre ? Declarado.fiscal(fila) : fila;
       const factura = datos.documento?.DocumentoElectronico;
+      prepararCorreo(factura, pendiente?.correoRechazado);
       if (!fiscalValido(factura, original, hoy())) {
         throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
       }
@@ -274,6 +298,8 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
           intento.fecha !== pendiente.fecha || intento.operacion !== pendiente.operacion))
         throw new Error('Cambió la identidad de la factura pendiente. Se canceló el reenvío.');
       factura.Encabezado.IdentificacionDocumento.NumeroDocumento = numero;
+      if (pendiente?.correoRechazado) intento.correoRechazado = true;
+      intento.conRespaldo = factura.Encabezado.Comprador.Correo[0] === CORREO_RESPALDO;
       intento.revisarDesde = Date.now() + 30000;
       await storage.put('pendiente', intento);
       const resultado = await hka('/api/Emision', { documentoElectronico: factura }).catch(() => ({}));
@@ -288,6 +314,12 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas) {
         }
         control = await verificarPendiente(intento);
         if (!control) {
+          // verificarPendiente exige una ausencia explícita. El reintento vuelve
+          // a consultar estado y correlativo y conserva la misma transacción.
+          if (!intento.conRespaldo && rechazoSoloCorreo(resultado)) {
+            await storage.put('pendiente', { ...intento, correoRechazado: true });
+            throw errorTemporal('HKA rechazó el correo. Se usará ' + CORREO_RESPALDO + ' para la factura ' + numero + '.');
+          }
           const info = resultado.respuesta || {};
           const detalle = [info.mensaje, ...(Array.isArray(info.validaciones) ? info.validaciones : [])]
             .filter(Boolean).map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' · ').slice(0,450);

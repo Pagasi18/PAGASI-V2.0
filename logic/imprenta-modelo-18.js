@@ -73,6 +73,16 @@ var ModeloFiscalImprenta18 = (function(){
     return (cuentas || []).some(function(c){ return c && /^(BS\.?|BSD|VES|VEF|VED)$/i.test(_impTxt(c.moneda)) && _impTxt(c.nombre || c.id).toLowerCase() === n; });
   }
 
+  // La misma validación corre al preparar el documento y antes de enviarlo a HKA.
+  function correoValido(valor){
+    if(typeof valor !== 'string' || valor.length > 254 || /\s/.test(valor)) return false;
+    var partes = valor.split('@'), local = partes[0], dominio = partes[1];
+    if(partes.length !== 2 || !local || local.length > 64 || !dominio || dominio.length > 253) return false;
+    if(!local.split('.').every(function(s){ return /^[a-z0-9!#$%&'*+\/=?^_\x60{|}~-]+$/i.test(s); })) return false;
+    var etiquetas = dominio.split('.');
+    return etiquetas.length > 1 && /^(?:[a-z]{2,63}|xn--[a-z0-9-]+)$/i.test(etiquetas[etiquetas.length-1]) &&
+      etiquetas.every(function(s){ return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(s); });
+  }
   function imprentaComprador(ficha, nombreCredito, correoRespaldo, rifPrecierre){
     ficha = ficha || {};
     var bruto = _impTxt(ficha.cedula || ficha.rif).toUpperCase();
@@ -90,7 +100,8 @@ var ModeloFiscalImprenta18 = (function(){
     var letra = (/^[VEJGPC]/.exec(bruto) || ['V'])[0], num = bruto.replace(/\D/g, '');
     var dir = [ficha.dir, ficha.direccion, ficha.ciudad, ficha.estado_ve || ficha.estadoVe].map(function(x){ return _impTxt(x); }).filter(function(x, i, a){ return x && a.indexOf(x) === i; }).join(', ');
     var tel = _impTxt(ficha.tel || ficha.wa).replace(/[^\d+\-]/g, ''), correo = _impTxt(ficha.email).toLowerCase();
-    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) correo = _impTxt(correoRespaldo).toLowerCase();
+    if(!correoValido(correo)) correo = _impTxt(correoRespaldo).toLowerCase();
+    if(!correoValido(correo)) correo = '';
     return {
       TipoIdentificacion: letra, NumeroIdentificacion: num, RazonSocial: _impTxt(ficha.nombre || nombreCredito, 255).toUpperCase(),
       Direccion: _impTxt(dir || 'VENEZUELA', 255).toUpperCase(), Ubigeo: null, Pais: 'VE', Notificar: null,
@@ -207,7 +218,7 @@ var ModeloFiscalImprenta18 = (function(){
       GuiaDespacho: null, Transporte: null, EsLote: null, EsMinimo: null
     } };
     if(!doc.DocumentoElectronico.Encabezado.Comprador.NumeroIdentificacion) avisos.push('El cliente no tiene cédula o RIF en su ficha.');
-    if(!doc.DocumentoElectronico.Encabezado.Comprador.Correo) avisos.push('El cliente no tiene correo y no hay correo de cobranza configurado.');
+    if(!doc.DocumentoElectronico.Encabezado.Comprador.Correo) avisos.push('El correo del cliente falta o es inválido. Configura un correo de respaldo válido.');
     if(d.sinNumero) avisos.push('Este cobro todavía no tiene número de factura correlativo.');
     avisos = avisos.concat(imprentaRevisar(doc));
     return { documento: doc, avisos: avisos,
@@ -234,5 +245,6 @@ var ModeloFiscalImprenta18 = (function(){
     if(!/^(0[1-9]|1[0-2]):[0-5]\d:[0-5]\d (am|pm)$/.test(id.HoraEmision)) m.push('Hora de emisión con mal formato (104)');
     return m;
   }
-  return { documento:imprentaDocumento, revisar:imprentaRevisar, tasaCobro:imprentaTasaCobro, esBs:imprentaEsBs };
+  return { documento:imprentaDocumento, revisar:imprentaRevisar, tasaCobro:imprentaTasaCobro, esBs:imprentaEsBs, correoValido:correoValido };
 })();
+if(typeof module !== 'undefined' && module.exports) module.exports = ModeloFiscalImprenta18;
