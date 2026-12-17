@@ -73,7 +73,7 @@ function diferenciaFiscal(factura, operacion, hoy) {
     const rif = String(comprador.TipoIdentificacion || '') + comprador.NumeroIdentificacion;
     const guardado = String(operacion.rif).replace(/[.\s-]/g, '').toUpperCase();
     // Igual que en el libro, la cédula sin letra se registra como V. Conservar todos los dígitos.
-    const esperado = operacion.precisionFuente && /^\d+$/.test(guardado) ? 'V' + guardado : guardado;
+    const esperado = /^\d+$/.test(guardado) ? 'V' + guardado : guardado;
     if (!/^[VEJGPC]\d+$/.test(rif) || rif !== esperado) return 'RIF del comprador';
   }
   const t = encabezado.Totales;

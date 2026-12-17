@@ -8,6 +8,8 @@ const Modelo = require('../logic/imprenta-modelo-18.js');
     id:'PAG-'+i, fechaEmision:i<19?'2026-11-01':'2026-11-02',rif:'V-12345678-9',
     lineas:[{k:'intereses',monto:100,iva:0}],exento:100,base:0,iva:0,igtf:0,total:100
   }));
+  // El libro puede guardar el identificador numérico con guion sin prefijo.
+  documentos[201].rif='12345678-9';
   const pendientes = documentos.slice(2);
   const ficha = {cedula:'12345678',rif:'V123456789',nombre:'Prueba',email:'prueba@example.com'};
   const modelo = (d,fechaEmision=d.fechaEmision)=>Modelo.documento({d:{...d,pagoId:d.id,fecha:d.fechaEmision,numero:'0000000001'},
