@@ -87,6 +87,7 @@ export class Imprenta18 {
         return valor;
       };
       const flujo = flujoProduccion18(this.storage, leer, hka);
+      if (accion === 'revisarLote') return Response.json({ ok: true, respuesta: await flujo.revisarLote(datos) });
       if (accion === 'revisarOctubre') return Response.json({ ok: true, respuesta: await flujo.revisarOctubre(datos) });
       if (accion !== 'emitir') throw new Error('Acción de imprenta incorrecta.');
       return Response.json({ ok: true, respuesta: await flujo.emitir(datos) });
@@ -129,7 +130,7 @@ async function consultar(request, env, llamar = fetch){
     if(!b) return respuesta({ ok: false, error: 'Pedido sin JSON' }, 400);
     const modo = b.accion === 'probarProduccion' || b.ambiente === 'produccion' ? 'produccion' : 'demo';
     const A = AMBIENTES[modo], datos = b.datos || {};
-    if (['modo', 'cambiarAmbiente', 'revisarOctubre'].includes(b.accion) || (modo === 'produccion' && b.accion === 'emitir')) {
+    if (['modo', 'cambiarAmbiente', 'revisarOctubre', 'revisarLote'].includes(b.accion) || (modo === 'produccion' && b.accion === 'emitir')) {
       if (!env.IMPRENTA18) return respuesta({ ok: false, error: 'El servidor fiscal de PAGASI 18 no está configurado' }, 503);
       const stub = env.IMPRENTA18.get(env.IMPRENTA18.idFromName('pagasi-v2'));
       const r = await stub.fetch('https://interno.pagasi18/imprenta', {

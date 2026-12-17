@@ -182,7 +182,7 @@ var ModeloFiscalImprenta18 = (function(){
           Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impId(d.pagoId) || null, UrlPdf: null
         },
         FacturaGuia: null, Vendedor: null,
-        Comprador: imprentaComprador(o.ficha, o.nombreCredito, o.correoRespaldo, d.precisionFuente && d.rif),
+        Comprador: imprentaComprador(o.ficha, o.nombreCredito, o.correoRespaldo, (enBs || d.precisionFuente) && d.rif),
         SujetoRetenido: null, Tercero: null,
         Totales: {
           NroItems: nroItems, MontoGravadoTotal: _imp2(grB), MontoExentoTotal: _imp2(exB), MontoPercibidoTotal: '0.00',

@@ -48,6 +48,18 @@ function filaFiscalOctubre(fila, fecha, hoy) {
   return Declarado.fiscal({ ...fila, fechaEmision: fecha });
 }
 
+// El precierre ordinario ya está expresado en bolívares. La pantalla exige
+// una fecha explícita para las pendientes vencidas de noviembre.
+function filaParaEmitir(fila, datos, hoy) {
+  if (datos.periodo === '2026-10') return filaFiscalOctubre(fila, datos.fechaLote, hoy);
+  if (!datos.fechaLote) return fila;
+  if (datos.periodo !== '2026-11' || !fechaValidaParaEmitir(datos.fechaLote, hoy) ||
+      !datos.fechaLote.startsWith('2026-11-')) throw new Error('Elige una fecha vigente de noviembre.');
+  if (fila.fechaEmision >= fechaMinima(hoy)) return fila;
+  if (!/^2026-11-(0[1-9]|[12]\d|30)$/.test(fila.fechaEmision)) throw new Error('Revisa la fecha guardada en noviembre.');
+  return { ...fila, fechaEmision: datos.fechaLote };
+}
+
 function diferenciaFiscal(factura, operacion, hoy) {
   const encabezado = factura?.Encabezado;
   const id = encabezado?.IdentificacionDocumento, comprador = encabezado?.Comprador;
@@ -251,7 +263,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
     return { numero, hasta: Number(rango.hasta), control, disponibles: Number(rango.hasta) - controlAnterior };
   }
 
-  async function siguienteOctubre(esperada, ultima) {
+  async function siguienteConRecibo(esperada, ultima) {
     const controlAnterior = consecutivoControl(ultima?.control);
     if (!controlAnterior || ultima.numero !== numeroFiscal(esperada - 1)) {
       return comprobarSecuencia(PRIMERA, esperada);
@@ -287,20 +299,33 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
   }
 
   async function revisarOctubre(datos) {
-    if (datos.periodo !== '2026-10' || !Array.isArray(datos.documentos) || !datos.documentos.length)
-      throw new Error('Se requiere el lote de octubre.');
+    if (datos.periodo !== '2026-10') throw new Error('Se requiere el lote de octubre.');
+    return revisarLote(datos);
+  }
+
+  async function revisarLote(datos) {
+    const octubre = datos.periodo === '2026-10';
+    if (!Array.isArray(datos.documentos) || !datos.documentos.length) throw new Error('Se requiere un lote.');
+    if (!octubre && (!Array.isArray(datos.operaciones) || datos.operaciones.length !== datos.documentos.length ||
+        new Set(datos.operaciones).size !== datos.operaciones.length)) throw new Error('Revisa las operaciones del lote.');
     const { documentos, numeradas } = await leerPrecierre(leer, datos);
     const fecha = hoy();
     const ultima = await storage.get('ultimaEmitida');
-    if (datos.fechaLote && ultima?.fecha && datos.fechaLote < ultima.fecha) {
+    if (octubre && datos.fechaLote && ultima?.fecha && datos.fechaLote < ultima.fecha) {
       throw new Error('La fecha elegida es anterior a la última factura fiscal de PAGASI 18 (' + ultima.fecha + ').');
     }
     const diferencias = new Map();
+    const indice = new Map(documentos.map(f => [f.id, f]));
+    const seleccion = octubre ? documentos.slice(numeradas) : datos.operaciones.map(id => indice.get(id));
+    let fechaAnterior = ultima?.fecha || '';
     for (const [i, factura] of datos.documentos.entries()) {
-      const fila = documentos[numeradas + i];
+      const fila = seleccion[i];
       prepararCorreo(factura);
+      const original = fila && filaParaEmitir(fila, datos, fecha);
       const motivo = !fila || fila.numero || fila.control ? 'numeración' :
-        diferenciaFiscal(factura, filaFiscalOctubre(fila, datos.fechaLote, fecha), fecha);
+        diferenciaFiscal(factura, original, fecha) ||
+        (original.fechaEmision < fechaAnterior ? 'orden de fechas de emisión' : '');
+      if (original) fechaAnterior = original.fechaEmision;
       if (motivo) {
         const grupo = diferencias.get(motivo) || { primera: fila?.id || i + 1, cantidad: 0 };
         grupo.cantidad++;
@@ -308,14 +333,16 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       }
     }
     if (diferencias.size) throw new Error(Array.from(diferencias, ([motivo, grupo]) =>
-      'Revisa ' + motivo + ' en ' + grupo.cantidad + ' documento(s) de octubre. Primera operación ' + grupo.primera + '.').join(' '));
-    const fila = documentos[numeradas], clave = datos.periodo + '/' + fila.id;
+      'Revisa ' + motivo + ' en ' + grupo.cantidad + ' documento(s) de ' + datos.periodo + '. Primera operación ' + grupo.primera + '.').join(' '));
+    const fila = seleccion[0], clave = datos.periodo + '/' + fila.id;
+    if (!octubre && await leer('precierresVentas18/' + datos.periodo + '/numeros/' + fila.id))
+      throw new Error('La operación ya tiene factura. Actualiza la lectura.');
     const pendiente = await storage.get('pendiente');
     const anterior = await storage.get('emitida:' + clave);
     const intento = anterior || pendiente;
     let recuperar = false;
     if (intento) {
-      if (intento.clave !== clave || intento.revision !== datos.revision || Number(intento.numero) !== PRIMERA + numeradas ||
+      if (intento.clave !== clave || intento.revision !== datos.revision || (octubre && Number(intento.numero) !== PRIMERA + numeradas) ||
           intento.transaccion !== datos.documentos[0].Encabezado.IdentificacionDocumento.TransaccionId)
         throw new Error('Concilia primero la operación ' + intento.operacion + ' de la factura ' + intento.numero + '.');
       const control = anterior?.control || await verificarPendiente(intento);
@@ -324,7 +351,10 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       recuperar = true;
       if (intento.correoRechazado) prepararCorreo(datos.documentos[0], true);
     }
-    const secuencia = await comprobarSecuencia(PRIMERA, PRIMERA + numeradas);
+    const secuencia = await comprobarSecuencia(PRIMERA, octubre ? PRIMERA + numeradas : undefined);
+    if (!octubre && ultima?.numero && Number(secuencia.numero) !== Number(ultima.numero) + 1)
+      throw new Error('Revisa el correlativo y la fecha de la última factura en PAGASI 18.');
+    if (intento && intento.numero !== secuencia.numero) throw new Error('Concilia la factura pendiente antes de continuar.');
     const respaldo = datos.documentos.map(f => f.Encabezado.Comprador.Correo[0] === CORREO_RESPALDO);
     return { ...secuencia, recuperar, validadas: datos.documentos.length,
       conRespaldo: respaldo.filter(Boolean).length, primeraConRespaldo: respaldo[0] };
@@ -358,22 +388,27 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
       if (!fila || fila.id !== datos.operacion || fila.numero || fila.control || vinculada)
         throw new Error('Selecciona la siguiente operación pendiente del precierre.');
       const fechaHoy = hoy();
-      const original = octubre ? filaFiscalOctubre(fila, datos.fechaLote, fechaHoy) : fila;
+      const original = filaParaEmitir(fila, datos, fechaHoy);
       const factura = datos.documento?.DocumentoElectronico;
       prepararCorreo(factura, pendiente?.correoRechazado);
-      if (!fiscalValido(factura, original, fechaHoy)) {
-        throw new Error('La fecha de emisión venció o los datos no coinciden con los importes y la identificación del precierre.');
-      }
+      const motivo = diferenciaFiscal(factura, original, fechaHoy);
+      if (motivo) throw new Error('Revisa ' + motivo + ' del precierre para ' + fila.id +
+        (motivo === 'totales' ? '. Los importes no coinciden.' : '.'));
       const ultimoRegistrado = await storage.get('ultimaEmitida');
-      const { numero } = octubre ? await siguienteOctubre(PRIMERA + numeradas, ultimoRegistrado) :
+      const esperado = octubre ? PRIMERA + numeradas : datos.numeroEsperado;
+      if (esperado != null && (!Number.isSafeInteger(esperado) || esperado < PRIMERA || esperado > 9999999999))
+        throw new Error('Correlativo inválido.');
+      const { numero } = esperado ? await siguienteConRecibo(esperado, ultimoRegistrado) :
         await comprobarSecuencia(modo.inicial);
+      if (datos.numeroEsperado != null && Number(numero) !== datos.numeroEsperado)
+        throw new Error('Cambió el correlativo. Actualiza el lote.');
       if (ultimoRegistrado && (numero <= ultimoRegistrado.numero || original.fechaEmision < ultimoRegistrado.fecha)) {
         throw new Error('La fecha o el correlativo quedan antes de la última factura registrada en PAGASI 18.');
       }
       intento = { clave, revision: datos.revision, numero, operacion: datos.operacion, periodo: datos.periodo,
         transaccion: factura.Encabezado.IdentificacionDocumento.TransaccionId, fecha: original.fechaEmision };
       // verificarPendiente ya exigió respuesta explícita de documento ausente.
-      const puedeActualizarFecha = octubre && datos.fechaLote && pendiente?.fecha < fechaMinima(fechaHoy);
+      const puedeActualizarFecha = datos.fechaLote && pendiente?.fecha < fechaMinima(fechaHoy);
       if (pendiente && (numero !== pendiente.numero || intento.transaccion !== pendiente.transaccion ||
           (intento.fecha !== pendiente.fecha && !puedeActualizarFecha) || intento.operacion !== pendiente.operacion))
         throw new Error('Cambió la identidad de la factura pendiente. Se canceló el reenvío.');
@@ -419,7 +454,7 @@ export function flujoProduccion18(storage, leer, hka, hoy = hoyCaracas,
     });
     return recibo;
   }
-  return { emitir, revisarOctubre };
+  return { emitir, revisarOctubre, revisarLote };
 }
 
 export { conexionHka, detalleHka, siguienteFiscal, fiscalValido };

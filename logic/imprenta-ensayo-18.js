@@ -424,6 +424,11 @@ var EnsayoImprenta18 = (function(){
     var modelo = ModeloFiscalImprenta18.documento({d:d,pago:pago,ficha:cliente,nombreCredito:credito.cli,tasa:fila.tasa,abonos:abonos,
       esBs:ModeloFiscalImprenta18.esBs(pago,fuente.cuentas),fechaEmision:fila.fechaEmision,lineasEnBs:true,correoRespaldo:correoRespaldo});
     if(!modelo.documento || modelo.avisos.length) throw new Error(modelo.avisos.join(' · ') || 'El documento no está listo.');
+    if(!fuente.excel && fila.rif && cliente && cliente.cedula){
+      var cedula = String(cliente.cedula).trim().toUpperCase(), comprador = modelo.documento.DocumentoElectronico.Encabezado.Comprador;
+      if((/^[VEJGPC]/.exec(cedula) || ['V'])[0] + cedula.replace(/\D/g,'') !== comprador.TipoIdentificacion + comprador.NumeroIdentificacion)
+        fuente.conRif.push(fila.id);
+    }
     var r = modelo.resumen, centavos = function(v){ return Math.round(Number(v) * 100); };
     if(centavos(r.bs) !== centavos(fila.total) || centavos(r.gravadoBs) !== centavos(fila.base) ||
         centavos(r.exentoBs) !== centavos(fila.exento) || centavos(r.ivaBs) !== centavos(fila.iva) ||
@@ -467,7 +472,7 @@ var EnsayoImprenta18 = (function(){
     if(ocupada || !isAdminUser()) return;
     var periodo = CV18UI.periodoActual(), mostrar = salida(periodo), hoy = hoyCaracas();
     var q = (document.getElementById('imp18-nro') || {}).value;
-    var fechaLote = periodo === MES ? (document.getElementById('imp18-fecha-lote') || {}).value || '' : '';
+    var fechaLote = periodo === MES || periodo === '2026-11' ? (document.getElementById('imp18-fecha-lote') || {}).value || '' : '';
     var fechaMinima = imprentaPrimeraFecha(hoy);
     ocupada = true;
     repintarControles();
@@ -481,6 +486,8 @@ var EnsayoImprenta18 = (function(){
         throw new Error('Elige una fecha de emisión entre ' + _lbFechaVE(fechaMinima) + ' y ' + _lbFechaVE(hoy) + '.');
       if(periodo === MES && !fechaLote && pendientes[0].fechaEmision < fechaMinima)
         throw new Error('Venció la fecha guardada. Elige la fecha de emisión en Imprenta y vuelve a revisar el lote de octubre.');
+      if(periodo === '2026-11' && pendientes[0].fechaEmision < fechaMinima && !fechaLote)
+        throw new Error('Hay pendientes vencidas. Elige la fecha autorizada para esas operaciones de noviembre.');
       var seleccion = pendientes;
       if(tipo === 'una'){
         var siguiente = PRIMERA + (guardado.cabecera.numeradas || 0);
@@ -506,7 +513,7 @@ var EnsayoImprenta18 = (function(){
         seleccion = pendientes.slice(0,cantidad);
       }
       var fuente = {
-        pagos:new Map((S.pagos || []).map(p => [String(p.id),p])),
+        conRif:[], pagos:new Map((S.pagos || []).map(p => [String(p.id),p])),
         creditos:new Map((S.creds || []).map(c => [String(c.id),c])),
         clientes:_qbIndiceClientes(S.clientes || []), cuentas:typeof _cuentasBanc !== 'undefined' ? _cuentasBanc : []
       };
@@ -516,7 +523,7 @@ var EnsayoImprenta18 = (function(){
       }
       var fallas = new Map(), preparados = [];
       seleccion.forEach(function(fila){
-        if(fechaLote) fila = Object.assign({},fila,{fechaEmision:fechaLote});
+        if(fechaLote && (periodo === MES || fila.fechaEmision < fechaMinima)) fila = Object.assign({},fila,{fechaEmision:fechaLote});
         try{ preparados.push({fila:fila, documento:prepararFiscal(fila,hoy,fuente)}); }
         catch(e){
           var estado = fallas.get(e.message) || {cantidad:0, primera:fila.id};
@@ -524,14 +531,16 @@ var EnsayoImprenta18 = (function(){
         }
       });
       var resumen = preparados.length + ' de ' + seleccion.length + ' documentos preparados en PAGASI. ';
+      if(fuente.conRif.length) resumen += fuente.conRif.length + ' con RIF del precierre distinto de la cédula. Primera operación: ' + fuente.conRif[0] + '. ';
       if(fallas.size){
         mostrar(resumen + Array.from(fallas, ([error,d]) => d.cantidad + ' · ' + error + ' Primera operación: ' + d.primera).join(' · '));
         return;
       }
       var secuencia;
-      if(fuente.excel){
+      {
         mostrar(resumen + 'Verificando el precierre, la numeración y las líneas en el servidor…');
-        secuencia = await llamar('revisarOctubre',{periodo:periodo,revision:guardado.cabecera.revision,
+        secuencia = await llamar(fuente.excel ? 'revisarOctubre' : 'revisarLote',{periodo:periodo,revision:guardado.cabecera.revision,
+          operaciones:preparados.map(x=>x.fila.id),
           fechaLote:fechaLote,documentos:preparados.map(x=>x.documento.DocumentoElectronico)});
         if(secuencia.validadas !== preparados.length) throw new Error('El servidor no confirmó el lote completo.');
         resumen += 'Siguiente factura ' + secuencia.numero + '. ';
@@ -549,7 +558,7 @@ var EnsayoImprenta18 = (function(){
       }
       if(tipo === 'ensayo'){
         if(fuente.excel) conciliacion(preparados,periodo,mostrar);
-        else mostrar(resumen + 'Ensayo terminado.');
+        else mostrar('Ensayo terminado.');
         if(secuencia){
           var salidaEnsayo = document.getElementById('imp18-salida');
           if(salidaEnsayo && salidaEnsayo.dataset.periodo === periodo)
@@ -559,8 +568,9 @@ var EnsayoImprenta18 = (function(){
       }
       if(!modoFiscal || modoFiscal.ambiente !== 'produccion') throw new Error('Primero pasa la Imprenta a Producción.');
       var tramo = secuencia ? ' De la ' + Number(secuencia.numero) + ' a la ' + (Number(secuencia.numero) + preparados.length - 1) +
-        '. Fecha de emisión de las nuevas: ' + _lbFechaVE(preparados[0].fila.fechaEmision) + '.' : ' Con las fechas del precierre ' + periodo + '.';
-      if(fechaLote) tramo += ' Los cobros e importes siguen en el precierre de octubre.';
+        '. Fechas de emisión: ' + _lbFechaVE(preparados[0].fila.fechaEmision) + ' a ' +
+        _lbFechaVE(preparados[preparados.length-1].fila.fechaEmision) + '.' : ' Con las fechas del precierre ' + periodo + '.';
+      if(fechaLote) tramo += ' Se conservan cobros, tasas e importes del precierre ' + periodo + '.';
       var nuevas = preparados.length - (secuencia && secuencia.vincular ? 1 : 0);
       if(!await confirmarImprenta('Emisión fiscal real · PAGASI 18',resumen + tramo +
         ' Se emitirán ' + nuevas + ' facturas reales en HKA. Cada emisión consume un control y no se puede borrar. Mantén abierta esta pestaña.',
@@ -574,7 +584,7 @@ var EnsayoImprenta18 = (function(){
         try{
           if(hoyCaracas() !== hoy) throw new Error('Cambió el día. Verifica las fechas del precierre antes de seguir.');
           var recibo = await enviarConReintentos({periodo:periodo,revision:guardado.cabecera.revision,operacion:id,
-            fechaLote:fechaLote,documento:actual.documento,recuperar:true},function(aviso){ mostrar(progreso + aviso); });
+            numeroEsperado:numero,fechaLote:fechaLote,documento:actual.documento,recuperar:true},function(aviso){ mostrar(progreso + aviso); });
           if(numero && Number(recibo.numero) !== numero) throw new Error('El número devuelto no corresponde al lote.');
           if(recibo.operacion !== id || !normalizarNumero(String(recibo.numero)) || !recibo.control) throw new Error('Se recibió un resultado fiscal inesperado.');
           if(recibo.revision !== guardado.cabecera.revision || recibo.periodo !== periodo) throw new Error('Revisa el período y la revisión de la factura.');
@@ -620,7 +630,11 @@ var EnsayoImprenta18 = (function(){
         '" onchange="EnsayoImprenta18.correo(this.value)">' +
         (periodo === MES ? '<label for="imp18-fecha-lote">Fecha de emisión de las pendientes de octubre</label>' +
           '<input class="fi" type="date" id="imp18-fecha-lote" min="' + imprentaPrimeraFecha(hoy) + '" max="' + hoy +
-          '"><p class="cs">Elige la fecha autorizada por contabilidad para este lote. Si dejas el campo vacío, se usa la fecha guardada.</p>' : '') +
+          '"><p class="cs">Elige la fecha autorizada por contabilidad para este lote. Si dejas el campo vacío, se usa la fecha guardada.</p>' :
+          periodo === '2026-11' && imprentaPrimeraFecha(hoy) > '2026-11-01' ?
+          '<label for="imp18-fecha-lote">Fecha autorizada solo para las vencidas de noviembre</label>' +
+          '<input class="fi" type="date" id="imp18-fecha-lote" min="' + imprentaPrimeraFecha(hoy) + '" max="2026-11-30">' +
+          '<p class="cs">Las demás conservan su fecha. Se mantienen las tasas y los importes del precierre. Revisa el orden de fechas en el ensayo.</p>' : '') +
         '<div id="imp18-controles">' + controlesFiscal() + '</div>' : '') +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
       '<button class="btn btn-g btn-sm" onclick="EnsayoImprenta18.estado()">Consultar estado</button>' +
